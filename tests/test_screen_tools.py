@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -56,6 +57,23 @@ class CaptureContracts(unittest.TestCase):
         audio.assert_not_called()
         spawn.assert_not_called()
         self.assertEqual(path.read_bytes(), b'keep me')
+
+    def test_missing_stop_directory_still_releases_owned_audio_helper(self):
+        audio = screen.AudioCapture(self.work / 'missing', 'microphone')
+        with (self.work / 'audio.log').open('wb') as audio.log:
+            audio.process = subprocess.Popen(
+                [sys.executable, '-c', 'import time; time.sleep(30)'],
+                stdout=audio.log, stderr=audio.log, creationflags=screen.HIDDEN)
+            try:
+                with self.assertRaises(FileNotFoundError) as failure:
+                    audio.stop()
+                self.assertEqual(Path(failure.exception.filename), audio.work / 'stop')
+                self.assertIsNotNone(audio.process.poll())
+                self.assertTrue(audio.log.closed)
+            finally:
+                if audio.process.poll() is None:
+                    audio.process.kill()
+                    audio.process.wait(timeout=5)
 
     def test_default_recording_never_opens_audio_devices(self):
         recorder = screen.Recorder('ffmpeg')

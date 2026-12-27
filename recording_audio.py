@@ -1,4 +1,5 @@
 """Owned, opt-in Windows audio capture and final MP4 mux. No network or installs."""
+from contextlib import closing
 import os
 from pathlib import Path
 import shutil
@@ -52,17 +53,27 @@ class AudioCapture:
             if self.log:
                 self.log.close()
             return ''
-        (self.work / 'stop').touch(exist_ok=True)
+        signal_error = None
         forced = False
         try:
-            self.process.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            forced = True
-            subprocess.run(['taskkill', '/PID', str(self.process.pid), '/T', '/F'],
-                           capture_output=True, creationflags=HIDDEN, timeout=10)
-            self.process.wait(timeout=4)
-        finally:
-            self.log.close()
+            with closing(self.log):
+                try:
+                    (self.work / 'stop').touch(exist_ok=True)
+                except OSError as exc:
+                    signal_error = exc
+                try:
+                    self.process.wait(timeout=1 if signal_error else 8)
+                except subprocess.TimeoutExpired:
+                    forced = True
+                    # The WASAPI helper runs in this PowerShell process. Use its owned handle.
+                    self.process.kill()
+                    self.process.wait(timeout=4)
+        except (OSError, subprocess.SubprocessError) as cleanup_error:
+            if signal_error is None:
+                raise
+            raise signal_error from cleanup_error
+        if signal_error is not None:
+            raise signal_error
         return self.error() or ('Audio capture did not stop cleanly.' if forced or self.process.returncode else '')
 
     def mux(self, executable, video, output, log):

@@ -359,6 +359,21 @@ class Recorder:
                     self.session_lock = None
         return output, f"{details}\nRecovery session: {self.session}"
 
+    def saved_recording(self) -> dict:
+        if not self.result or self.result["status"] != "saved":
+            raise RuntimeError("Recording ended without a verified output.")
+        receipt = {key: self.result[key] for key in ("files", "media", "session")}
+        warning = self.result.get("warning")
+        path = Path(receipt["files"][0])
+        try:
+            probe(path)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            issue = f"Verified recording saved at {path}. Destination probe failed ({exc})."
+            warning = "\n".join(filter(None, (warning, issue)))
+        if warning:
+            receipt["warning"] = warning
+        return receipt
+
     @property
     def running(self) -> bool:
         video_running = self.process is not None and self.process.poll() is None
@@ -383,13 +398,11 @@ def record_capture(output: Path, source: str, fps: int, duration: float | None, 
                 time.sleep(0.1)
         except KeyboardInterrupt:
             print("Stopping recording...", file=sys.stderr)
-        path, details = recorder.stop()
+        _, details = recorder.stop()
         if details:
             raise RuntimeError(details)
-        media = probe(path)
-        return {"files": [str(path)], "media": media, "log": str(recorder.log_path),
-                "session": str(recorder.session), "state": "saved", "verification": "full_decode",
-                **({"warning": recorder.result["warning"]} if recorder.result and recorder.result.get("warning") else {}),
+        return {**recorder.saved_recording(), "log": str(recorder.log_path),
+                "state": "saved", "verification": "full_decode",
                 "settings": {"fps": fps, "audio": audio},
                 **({"audio_work": str(recorder.audio.work)} if recorder.audio else {})}
     except BaseException:
@@ -455,21 +468,11 @@ def run_record_bridge(args: argparse.Namespace) -> int:
                 fragments = 0
             send("progress", state="recording", elapsed=round(elapsed, 2), completed_fragments=fragments)
         send("state", state="finalizing")
-        path, details = recorder.stop()
+        _, details = recorder.stop()
         if details:
             send("failed", error=details, session=str(recorder.session) if recorder.session else None)
             return 1
-        media = probe(path)
-        extra = {}
-        if recorder.result and recorder.result.get("warning"):
-            extra["warning"] = recorder.result["warning"]
-        send(
-            "saved",
-            files=[str(path)],
-            media=media,
-            session=str(recorder.session) if recorder.session else None,
-            **extra,
-        )
+        send("saved", **recorder.saved_recording())
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         if recorder.process is not None:

@@ -49,6 +49,18 @@ class RecordingFlow(unittest.TestCase):
         with SessionLock(recorder.session):
             pass
 
+    def test_destination_probe_timeout_keeps_verified_recording_and_saved_path(self):
+        output = self.work / "verified.mp4"
+        source = ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=15"]
+        with patch.object(screen, "input_options", return_value=source), \
+                patch.object(screen, "probe", side_effect=subprocess.TimeoutExpired("ffprobe", 30)):
+            result = screen.record_capture(output, "desktop", fps=15, duration=1)
+        self.assertEqual(result["state"], "saved")
+        self.assertEqual(result["files"], [str(output)])
+        self.assertIn(str(output), result["warning"])
+        self.assertEqual(result["media"]["format"]["filename"], str(output))
+        self.assertEqual(result["media"]["streams"], screen.probe(output)["streams"])
+
     def test_forced_encoder_exit_retains_original_and_cli_recovers_new_output(self):
         recorder = self.start("interrupted.mp4")
         deadline = time.monotonic() + 10

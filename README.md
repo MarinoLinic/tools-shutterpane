@@ -97,6 +97,8 @@ screen chat-preview REVIEW_DIR -o preview.html --print-json
 
 Commands keep the caller's working directory and refuse to overwrite existing outputs. Odd video dimensions are padded by at most one pixel for H.264. Recordings retain working media under `.screen-work/<session>` beside the output. Shutterpane decodes the video and any requested audio before publishing the MP4. See [recovery](docs/RECORDING_RECOVERY.md), [annotations](ANNOTATIONS.md), [review bundles](HANDOFFS.md), and [CLI usage](AI_USAGE.md).
 
+The CLI and desktop bridge use the verified recording metadata for saved results. If the destination check fails after publication, the warning includes the saved path. If the audio stop signal cannot be written, Shutterpane waits briefly, ends the owned helper if needed and reports the original error.
+
 Saved screenshots and recordings share `screen annotate` for crop, text, arrows, highlights, shapes, symbols, and point-focused zoom:
 
 ![Full frame before annotations](docs/screenshots/annotation-before.png)
