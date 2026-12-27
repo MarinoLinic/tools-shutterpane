@@ -148,6 +148,13 @@ pub struct OverlayState {
     last_style_w: f32,
 }
 
+fn toolbar_frame() -> Frame {
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(25, 30, 38, 244))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(61, 71, 84)))
+        .corner_radius(10)
+}
+
 impl OverlayState {
     pub fn new(desktop: CapturedDesktop, mode: OverlayMode, settings: &AppSettings) -> Self {
         Self {
@@ -1513,10 +1520,7 @@ impl OverlayState {
             .order(Order::Middle)
             .fixed_pos(pos2(rail_x, rail_y))
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(25, 30, 38, 244))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(61, 71, 84)))
-                    .corner_radius(10)
+                toolbar_frame()
                     .inner_margin(Margin::same(5))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = vec2(0.0, 3.0);
@@ -1743,10 +1747,7 @@ impl OverlayState {
             .order(Order::Middle)
             .fixed_pos(pos2(bar_x, bar_y))
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(25, 30, 38, 244))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(61, 71, 84)))
-                    .corner_radius(10)
+                toolbar_frame()
                     .inner_margin(Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -1812,10 +1813,7 @@ impl OverlayState {
             .order(Order::Middle)
             .fixed_pos(pos2(bar_x, bar_y))
             .show(ctx, |ui| {
-                Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(25, 30, 38, 244))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(61, 71, 84)))
-                    .corner_radius(10)
+                toolbar_frame()
                     .inner_margin(Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {

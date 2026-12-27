@@ -398,6 +398,11 @@ impl Annotation {
     }
 
     pub fn hit_test(&self, pt: [f32; 2], tolerance: f32) -> bool {
+        let bounds = |min: [f32; 2], max: [f32; 2]| {
+            let [x1, y1] = min;
+            let [x2, y2] = max;
+            (x1.min(x2), x1.max(x2), y1.min(y2), y1.max(y2))
+        };
         match self {
             Annotation::Pen { points, stroke, .. } => {
                 let r = (*stroke * 0.6).max(tolerance);
@@ -423,10 +428,7 @@ impl Annotation {
                 fill,
                 ..
             } => {
-                let left = min[0].min(max[0]);
-                let right = min[0].max(max[0]);
-                let top = min[1].min(max[1]);
-                let bottom = min[1].max(max[1]);
+                let (left, right, top, bottom) = bounds(*min, *max);
                 let r = (*stroke * 0.7).max(tolerance);
                 let in_outer = pt[0] >= left - r
                     && pt[0] <= right + r
@@ -448,10 +450,7 @@ impl Annotation {
                 fill,
                 ..
             } => {
-                let left = min[0].min(max[0]);
-                let right = min[0].max(max[0]);
-                let top = min[1].min(max[1]);
-                let bottom = min[1].max(max[1]);
+                let (left, right, top, bottom) = bounds(*min, *max);
                 let rx = ((right - left) * 0.5).max(1.0);
                 let ry = ((bottom - top) * 0.5).max(1.0);
                 let cx = left + rx;
@@ -467,10 +466,7 @@ impl Annotation {
                 }
             }
             Annotation::Blur { min, max, .. } => {
-                let left = min[0].min(max[0]);
-                let right = min[0].max(max[0]);
-                let top = min[1].min(max[1]);
-                let bottom = min[1].max(max[1]);
+                let (left, right, top, bottom) = bounds(*min, *max);
                 pt[0] >= left && pt[0] <= right && pt[1] >= top && pt[1] <= bottom
             }
             Annotation::Text { .. } => {

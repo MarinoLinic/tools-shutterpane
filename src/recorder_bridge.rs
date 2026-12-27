@@ -99,26 +99,14 @@ impl RecordingSession {
         cmd.current_dir(&req.repo_root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::null());
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         let mut child = cmd.spawn().context("Start Python recording bridge")?;
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().context("Missing bridge stdout")?;
-        let stderr = child.stderr.take();
         let (tx, rx) = mpsc::channel();
-
-        let tx_err = tx.clone();
-        thread::spawn(move || {
-            let mut err_text = String::new();
-            if let Some(err) = stderr {
-                let mut reader = BufReader::new(err);
-                let _ = std::io::Read::read_to_string(&mut reader, &mut err_text);
-            }
-            let _ = err_text;
-            let _ = tx_err;
-        });
 
         thread::spawn(move || {
             let reader = BufReader::new(stdout);
