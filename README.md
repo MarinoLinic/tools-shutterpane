@@ -24,7 +24,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-26303d" alt="Windows 10/11 x64">
 </p>
 
-![Shutterpane recording with live arrows, boxes, text, and capture-excluded side rail](docs/screenshots/shutterpane-live-recording.png)
+![Shutterpane showcase: region capture, live recording markup, and desktop hub](docs/screenshots/shutterpane-showcase.png)
 
 **[New in 0.2.1](CHANGELOG.md):** Shutterpane now runs in the background system tray like Lightshot, starts at Windows sign-in via the standard Run key, claims `Print Screen` from Snipping Tool by default, shows live hotkey status with a 1-click **Fix Print Screen** button in the hub, and warns via tray notification if another app holds `Print Screen`.
 
