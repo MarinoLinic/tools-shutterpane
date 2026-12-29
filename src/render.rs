@@ -426,6 +426,7 @@ fn fill_path(pixmap: &mut tiny_skia::PixmapMut, path: &tiny_skia::Path, color: [
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_text_annotation(
     pixmap: &mut tiny_skia::PixmapMut,
     pos: [f32; 2],
@@ -565,7 +566,7 @@ fn escape_xml(input: &str) -> String {
 }
 
 fn unpremultiply_in_place(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a > 0 && a < 255 {
             let af = a as f32 / 255.0;

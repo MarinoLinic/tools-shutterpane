@@ -62,7 +62,7 @@ def _html(content, kind, label, review, centers=None):
     ):
         captions = ('<div class="pair">'
                     + ''.join(f'<span style="--center:{center}%">{name}</span>'
-                              for center, name in zip(centers, ('Before', 'After')))
+                              for center, name in zip(centers, ('Before', 'After'), strict=True))
                     + '</div>')
         label_alt = f'{label}. Before on the left. After on the right.'
     else:

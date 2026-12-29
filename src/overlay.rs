@@ -287,7 +287,7 @@ impl OverlayState {
 
     fn current_selection_or_desktop(&self) -> SelectionRect {
         self.selection
-            .unwrap_or_else(|| SelectionRect {
+            .unwrap_or(SelectionRect {
                 x: self.desktop.origin_x,
                 y: self.desktop.origin_y,
                 width: self.desktop.width,
@@ -2830,7 +2830,7 @@ pub fn build_synthetic_review_desktop(width: u32, height: u32) -> CapturedDeskto
     for y in 140..580 {
         for x in 205..985 {
             if x < width && y < height {
-                let border = x < 207 || x >= 983 || y < 142 || y >= 578;
+                let border = !(207..983).contains(&x) || !(142..578).contains(&y);
                 let header = y < 192;
                 let px = if border {
                     [74, 70, 92, 255]

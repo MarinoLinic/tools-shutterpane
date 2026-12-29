@@ -282,9 +282,11 @@ pub fn run(mode: LaunchMode) -> Result<()> {
         } => run_pin_window(settings, fonts, image_path, delete_after_load),
         LaunchMode::Hud { pos } => run_hud_window(fonts, pos),
         LaunchMode::RenderReview { scenario, output } => {
-            let mut review_settings = AppSettings::default();
-            review_settings.screenshots_dir = PathBuf::from(r"Captures\Screenshots");
-            review_settings.recordings_dir = PathBuf::from(r"Captures\Recordings");
+            let review_settings = AppSettings {
+                screenshots_dir: PathBuf::from(r"Captures\Screenshots"),
+                recordings_dir: PathBuf::from(r"Captures\Recordings"),
+                ..Default::default()
+            };
             run_render_review(scenario, output, review_settings, fonts)
         }
     }

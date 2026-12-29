@@ -111,7 +111,7 @@ def ordered_evidence(data):
                     captions = ''
                     if centers := preview.get('caption_centers'):
                         labels = ''.join(f'<span style="--center:{center}%">{name}</span>'
-                                         for center, name in zip(centers, ('Before', 'After')))
+                                         for center, name in zip(centers, ('Before', 'After'), strict=True))
                         captions = f'<figcaption class="pair-labels">{labels}</figcaption>'
                     parts.append(f'<figure>{captions}<img src="{path}" alt="{label} preview" loading="lazy"></figure>')
             parts.append('</div>')

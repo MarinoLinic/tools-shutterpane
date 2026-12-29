@@ -154,6 +154,8 @@ mod imp {
 
     unsafe fn load_tray_icon(hinst: *mut core::ffi::c_void) -> HICON {
         unsafe {
+            // MAKEINTRESOURCEW(1): must stay 1, not align_of::<u16>() (2).
+            #[allow(clippy::manual_dangling_ptr)]
             let handle = LoadImageW(
                 hinst,
                 1usize as *const u16,

@@ -141,7 +141,7 @@ def validate_zoom(items, width, height, duration=None):
             focus.update(start=start, end=end, transition=transition)
         result.append(focus)
     result.sort(key=lambda f: f.get('start', 0))
-    if any(b['start'] < a['end'] for a, b in zip(result, result[1:])):
+    if any(b['start'] < a['end'] for a, b in zip(result, result[1:], strict=False)):
         raise ValueError('Zoom windows must not overlap.')
     return result
 

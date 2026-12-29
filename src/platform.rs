@@ -162,14 +162,16 @@ mod imp {
         if mem_dc.0.is_null() {
             bail!("Could not create compatible GDI memory DC.");
         }
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: vw as i32,
-            biHeight: -(vh as i32), // Top-down scanlines.
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: vw as i32,
+                biHeight: -(vh as i32), // Top-down scanlines.
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let mut bits: *mut c_void = ptr::null_mut();
@@ -209,7 +211,12 @@ mod imp {
         unsafe { GdiFlush() };
         let raw = unsafe { std::slice::from_raw_parts(bits as *const u8, byte_len) };
         let mut rgba = vec![0u8; byte_len];
-        for (src, dst) in raw.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+        for (src, dst) in raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(rgba.as_chunks_mut::<4>().0.iter_mut())
+        {
             let px = u32::from_ne_bytes([src[0], src[1], src[2], src[3]]);
             let swizzled =
                 (px & 0x0000_FF00) | ((px & 0x0000_00FF) << 16) | ((px >> 16) & 0xFF) | 0xFF00_0000;

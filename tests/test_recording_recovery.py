@@ -12,7 +12,7 @@ import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fixture_paths import test_artifact_path
-from recording_recovery import SessionLock, finalize_session, inspect_fragments, save_session
+from recording_recovery import SessionLock, finalize_session, save_session
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg and FFprobe required")
