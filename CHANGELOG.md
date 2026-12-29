@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 - 2026-12-29
+
+- **Mic and System audio toggles.** Replaced the 4-way audio dropdown with independent **Mic** and **System** toggle pills in the hub, quick icon toggles beside **Record** in the screenshot overlay, and **Mic** / **System** pills in the area-record bar. Audio still defaults off and persists across sessions.
+- **WASAPI audio device picker.** Enabling **Mic** or **System** reveals device dropdowns for active Windows microphones and playback outputs (defaulting to Windows default, with a refresh button and disconnected-device labels). Added `screen audio-devices --print-json` plus `--mic-device` and `--system-device` flags on `record` and `review`.
+- **Live microphone mute.** Added a mute/unmute button and global `Ctrl+Shift+M` hotkey on both the side HUD rail and the window-recording pill. Muting writes silence while keeping WASAPI draining packets so audio stays synchronized with video.
+
 ## 0.2.1 - 2026-12-29
 
 - **Always-on background tray like Lightshot.** Opening Shutterpane now starts the background tray resident for both installed and portable builds, and closing the hub keeps `Print Screen` active until you choose **Exit Shutterpane** from the tray.

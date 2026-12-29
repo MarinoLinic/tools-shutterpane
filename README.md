@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-Setup-0.2.1-x64.exe"><strong>Download Installer (.exe)</strong></a>
-  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-0.2.1-windows-x64.zip">Portable ZIP</a>
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-Setup-0.2.2-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-0.2.2-windows-x64.zip">Portable ZIP</a>
   · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
   · <a href="docs/GUIDE.md">User Guide</a>
   · <a href="AI_USAGE.md">CLI Docs</a>
@@ -26,7 +26,9 @@
 
 ![Shutterpane showcase: region capture, live recording markup, and desktop hub](docs/screenshots/shutterpane-showcase.png)
 
-**[New in 0.2.1](CHANGELOG.md):** Shutterpane now runs in the background system tray like Lightshot, starts at Windows sign-in via the standard Run key, claims `Print Screen` from Snipping Tool by default, shows live hotkey status with a 1-click **Fix Print Screen** button in the hub, and warns via tray notification if another app holds `Print Screen`.
+**[New in 0.2.2](CHANGELOG.md):** Independent **Mic** and **System** audio toggle pills in the hub, screenshot overlay, and area-record bar, active WASAPI microphone and playback device pickers in the hub (plus `screen audio-devices`, `--mic-device`, and `--system-device`), and a live microphone mute button (`Ctrl+Shift+M`) on the recording HUD.
+
+**[0.2.1](CHANGELOG.md):** Shutterpane runs in the background system tray like Lightshot, starts at Windows sign-in via the standard Run key, claims `Print Screen` from Snipping Tool by default, shows live hotkey status with a 1-click **Fix Print Screen** button in the hub, and warns via tray notification if another app holds `Print Screen`.
 
 **[0.2.0](CHANGELOG.md):** Draw arrows, shapes, highlights, numbered steps, and text directly onto Area and Full Screen recordings from a side rail that stays out of the video. Both the installer and portable ZIP bundle Python 3.12 and FFmpeg/FFprobe.
 
@@ -37,7 +39,7 @@
 | [![Shutterpane capture overlay with markup tools and selection actions](docs/screenshots/shutterpane-overlay.png)](docs/screenshots/shutterpane-overlay.png) | [![Shutterpane live recording markup with excluded side rail](docs/screenshots/shutterpane-live-recording.png)](docs/screenshots/shutterpane-live-recording.png) |
 | **Screenshot markup.** Press **Print Screen**, drag a box, resize with eight handles, and annotate with arrows, freehand pen, shapes, highlights, numbered steps, and styled text labels. Export 1:1 lossless PNGs with `Ctrl+S` or copy with `Ctrl+C`. | **Live recording annotations.** Toggle Draw mode with **`Ctrl+Shift+D`** or click any tool on the side rail. Marks appear live in the MP4 while the rail, drawers, and draw border stay excluded from capture. Press **`Esc`** to pass clicks back to your apps. |
 | [![Shutterpane desktop hub](docs/screenshots/shutterpane-hub.png)](docs/screenshots/shutterpane-hub.png) | [![Shutterpane redaction tool](docs/screenshots/shutterpane-redact.png)](docs/screenshots/shutterpane-redact.png) |
-| **Recoverable MP4 recording.** Capture an area, primary display, or window at 15, 24, 30, or 60 fps. Audio defaults off, with opt-in microphone, system loopback, or both via WASAPI. Interrupted sessions salvage cleanly from retained `.screen-work` fragments. | **Redaction and pinned captures.** In screenshots, **Noise** and **Solid** replace covered source pixels (`Mosaic` is visual only). Press **`Ctrl+P`** to pin any selection above other windows and zoom with the scroll wheel. |
+| **Recoverable MP4 recording.** Capture an area, primary display, or window at 15, 24, 30, or 60 fps. Toggle **Mic** and **System** independently, pick specific WASAPI input/output devices, mute the mic live with **`Ctrl+Shift+M`**, and salvage interrupted sessions from `.screen-work` fragments. | **Redaction and pinned captures.** In screenshots, **Noise** and **Solid** replace covered source pixels (`Mosaic` is visual only). Press **`Ctrl+P`** to pin any selection above other windows and zoom with the scroll wheel. |
 
 Saved screenshots and recordings also share `screen annotate` for crops, timed marks, and point-focused camera zoom:
 
@@ -49,13 +51,13 @@ Saved screenshots and recordings also share `screen annotate` for crops, timed m
 
 Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
 
-- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-Setup-0.2.1-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
-- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-0.2.1-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-Setup-0.2.2-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-0.2.2-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
 
-The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/SHA256SUMS.txt):
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash .\Shutterpane-Setup-0.2.1-x64.exe -Algorithm SHA256
+Get-FileHash .\Shutterpane-Setup-0.2.2-x64.exe -Algorithm SHA256
 ```
 
 If another app holds **Print Screen**, Shutterpane shows a tray warning and a **Fix Print Screen** button in the hub (or right-click the tray icon).
@@ -82,6 +84,7 @@ If another app holds **Print Screen**, Shutterpane shows a tray warning and a **
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+Shift+D` | Toggle Draw / Interact (pass-through) mode |
+| `Ctrl+Shift+M` | Mute / unmute microphone while recording |
 | `V` `P` `L` `A` `R` `O` `H` `T` `N` | Pick live markup tool (while in Draw mode) |
 | `Enter` / `Ctrl+Enter` | New line / commit text label |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo live mark |
@@ -102,8 +105,9 @@ Window recording uses the compact horizontal Stop pill because `gdigrab` window 
 ```powershell
 screen doctor --print-json
 screen windows --print-json
+screen audio-devices --print-json
 screen screenshot --region 0 0 640 360 --output "C:\Captures\region.png" --print-json
-screen record --duration 10 --fps 30 --audio both --output "C:\Captures\demo.mp4" --print-json
+screen record --duration 10 --fps 30 --audio both --mic-device "USB Mic" --output "C:\Captures\demo.mp4" --print-json
 screen annotate "C:\Captures\screen.png" --spec "C:\Captures\notes.json" --output "C:\Captures\review.png" --print-json
 screen recover "C:\Captures\.screen-work\SESSION" -o "C:\Captures\recovered.mp4" --print-json
 ```

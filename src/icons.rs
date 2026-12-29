@@ -31,6 +31,10 @@ pub enum Icon {
     Eye,
     EyeOff,
     ClearAll,
+    Mic,
+    MicOff,
+    Speaker,
+    SpeakerOff,
 }
 
 impl From<Tool> for Icon {
@@ -311,6 +315,61 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let cy = r.bottom() - side * 0.18;
             painter.line_segment([pos2(cx - h, cy - h), pos2(cx + h, cy + h)], stroke);
             painter.line_segment([pos2(cx - h, cy + h), pos2(cx + h, cy - h)], stroke);
+        }
+        Icon::Mic | Icon::MicOff => {
+            let cap_w = side * 0.34;
+            let cap_h = side * 0.48;
+            let cap = Rect::from_center_size(pos2(c.x, r.top() + side * 0.34), vec2(cap_w, cap_h));
+            painter.rect_stroke(cap, cap_w * 0.5, stroke, egui::StrokeKind::Middle);
+            // U-shaped cradle around bottom of capsule.
+            let cradle_r = side * 0.30;
+            let cradle_cy = r.top() + side * 0.46;
+            let mut arc = Vec::with_capacity(9);
+            for i in 0..=8 {
+                let a = std::f32::consts::PI * (i as f32 / 8.0);
+                arc.push(pos2(c.x + cradle_r * a.cos(), cradle_cy + cradle_r * a.sin()));
+            }
+            painter.add(egui::Shape::line(arc, stroke));
+            let stem_top = cradle_cy + cradle_r;
+            let base_y = r.bottom() - side * 0.06;
+            painter.line_segment([pos2(c.x, stem_top), pos2(c.x, base_y)], stroke);
+            painter.line_segment([pos2(c.x - side * 0.20, base_y), pos2(c.x + side * 0.20, base_y)], stroke);
+            if matches!(icon, Icon::MicOff) {
+                painter.line_segment(
+                    [
+                        pos2(r.left() + side * 0.12, r.top() + side * 0.12),
+                        pos2(r.right() - side * 0.12, r.bottom() - side * 0.12),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        Icon::Speaker | Icon::SpeakerOff => {
+            let body = vec![
+                pos2(r.left() + side * 0.12, c.y - side * 0.16),
+                pos2(r.left() + side * 0.28, c.y - side * 0.16),
+                pos2(c.x + side * 0.02, r.top() + side * 0.16),
+                pos2(c.x + side * 0.02, r.bottom() - side * 0.16),
+                pos2(r.left() + side * 0.28, c.y + side * 0.16),
+                pos2(r.left() + side * 0.12, c.y + side * 0.16),
+            ];
+            painter.add(egui::Shape::closed_line(body, stroke));
+            if matches!(icon, Icon::Speaker) {
+                for rad in [side * 0.22, side * 0.38] {
+                    let mut wave = Vec::with_capacity(7);
+                    for i in 0..=6 {
+                        let a = -0.68 + (i as f32 / 6.0) * 1.36;
+                        wave.push(pos2(c.x + side * 0.04 + rad * a.cos(), c.y + rad * a.sin()));
+                    }
+                    painter.add(egui::Shape::line(wave, stroke));
+                }
+            } else {
+                let x0 = c.x + side * 0.18;
+                let x1 = r.right() - side * 0.08;
+                let dy = (x1 - x0) * 0.5;
+                painter.line_segment([pos2(x0, c.y - dy), pos2(x1, c.y + dy)], stroke);
+                painter.line_segment([pos2(x0, c.y + dy), pos2(x1, c.y - dy)], stroke);
+            }
         }
     }
 }

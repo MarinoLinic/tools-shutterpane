@@ -128,8 +128,12 @@ pub struct OverlayState {
     pub highlighter_alpha: u8,
     text_ink: [u8; 4],
     highlight_color: [u8; 4],
-    highlight_style: HighlightStyle,
-    mask_style: MaskStyle,
+    pub highlight_style: HighlightStyle,
+    pub mask_style: MaskStyle,
+    pub record_mic: bool,
+    pub record_system: bool,
+    record_mic_name: Option<String>,
+    record_system_name: Option<String>,
     palette: [[u8; 4]; 8],
     custom_color: PickerColor,
     texture: Option<TextureHandle>,
@@ -176,6 +180,10 @@ impl OverlayState {
             highlight_color: settings.highlight_color,
             highlight_style: settings.highlight_style,
             mask_style: settings.mask_style,
+            record_mic: settings.mic_enabled(),
+            record_system: settings.system_audio_enabled(),
+            record_mic_name: settings.mic_device_name.clone(),
+            record_system_name: settings.system_device_name.clone(),
             palette: settings.palette,
             custom_color: PickerColor::new(settings.default_color),
             texture: None,
@@ -190,7 +198,7 @@ impl OverlayState {
             size_pill_rect: None,
             style_bar_rect: None,
             text_editor_rect: None,
-            last_action_w: 420.0,
+            last_action_w: 500.0,
             last_style_w: 440.0,
         }
     }
@@ -219,6 +227,7 @@ impl OverlayState {
         settings.highlight_color = self.highlight_color;
         settings.highlight_style = self.highlight_style;
         settings.mask_style = self.mask_style;
+        settings.set_audio_toggles(self.record_mic, self.record_system);
         settings.palette = self.palette;
     }
 
@@ -1770,6 +1779,39 @@ impl OverlayState {
                                     Err(err) => self.error_banner = Some(err.to_string()),
                                 }
                             }
+                            ui.separator();
+                            let mic_dev = self.record_mic_name.as_deref().unwrap_or("Windows default");
+                            let sys_dev = self.record_system_name.as_deref().unwrap_or("Windows default");
+                            let mic_tip = if self.record_mic {
+                                format!("Microphone ON for recording ({mic_dev})")
+                            } else {
+                                format!("Microphone OFF for recording ({mic_dev})")
+                            };
+                            let sys_tip = if self.record_system {
+                                format!("System audio ON for recording ({sys_dev})")
+                            } else {
+                                format!("System audio OFF for recording ({sys_dev})")
+                            };
+                            if compact_icon_button(
+                                ui,
+                                if self.record_mic { Icon::Mic } else { Icon::MicOff },
+                                self.record_mic,
+                                true,
+                                32.0,
+                                &mic_tip,
+                            ) {
+                                self.record_mic = !self.record_mic;
+                            }
+                            if compact_icon_button(
+                                ui,
+                                if self.record_system { Icon::Speaker } else { Icon::SpeakerOff },
+                                self.record_system,
+                                true,
+                                32.0,
+                                &sys_tip,
+                            ) {
+                                self.record_system = !self.record_system;
+                            }
                             if action_pill(ui, Icon::Record, "Record", false, true, "Record this area as MP4 (Ctrl+R)")
                                 && let Some(sel) = self.selection
                             {
@@ -1801,7 +1843,7 @@ impl OverlayState {
         let mut outcome = OverlayOutcome::None;
         self.rail_rect = None;
         self.popover_rect = None;
-        let bar_w = 292.0;
+        let bar_w = self.action_rect.map(|r| r.width()).unwrap_or(self.last_action_w);
         let bar_h = 46.0;
         let bar_x = (sel_ui.right() - bar_w).clamp(screen.left() + 8.0, (screen.right() - bar_w - 8.0).max(screen.left() + 8.0));
         let bar_y = if sel_ui.bottom() + bar_h + 14.0 <= screen.bottom() {
@@ -1817,6 +1859,40 @@ impl OverlayState {
                     .inner_margin(Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            let mic_dev = self.record_mic_name.as_deref().unwrap_or("Windows default");
+                            let sys_dev = self.record_system_name.as_deref().unwrap_or("Windows default");
+                            let mic_tip = if self.record_mic {
+                                format!("Microphone ON ({mic_dev})")
+                            } else {
+                                format!("Microphone OFF ({mic_dev})")
+                            };
+                            let sys_tip = if self.record_system {
+                                format!("System audio ON ({sys_dev})")
+                            } else {
+                                format!("System audio OFF ({sys_dev})")
+                            };
+                            if action_pill(
+                                ui,
+                                if self.record_mic { Icon::Mic } else { Icon::MicOff },
+                                "Mic",
+                                self.record_mic,
+                                false,
+                                &mic_tip,
+                            ) {
+                                self.record_mic = !self.record_mic;
+                            }
+                            if action_pill(
+                                ui,
+                                if self.record_system { Icon::Speaker } else { Icon::SpeakerOff },
+                                "System",
+                                self.record_system,
+                                false,
+                                &sys_tip,
+                            ) {
+                                self.record_system = !self.record_system;
+                            }
+                            ui.separator();
                             if action_pill(ui, Icon::Record, "Start Recording", false, true, "Record this region (Enter)")
                                 && let Some(sel) = self.selection
                             {
@@ -1832,6 +1908,7 @@ impl OverlayState {
                     });
             });
         self.action_rect = Some(bar_resp.response.rect);
+        self.last_action_w = bar_resp.response.rect.width();
         outcome
     }
 
@@ -2627,6 +2704,7 @@ impl OverlayState {
         });
         self.doc.selected = None;
         match view {
+            "overlay" => self.record_mic = true,
             "text" => self.tool = Tool::Text,
             "palette" => self.open_palette(ActivePopover::Color, self.color),
             "highlight" => self.tool = Tool::Highlighter,

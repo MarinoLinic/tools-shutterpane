@@ -26,6 +26,15 @@ pub const AUDIO_MODES: &[(&str, &str)] = &[
     ("both", "Mic + System"),
 ];
 
+pub fn audio_mode_from_toggles(mic: bool, system: bool) -> &'static str {
+    match (mic, system) {
+        (false, false) => "none",
+        (true, false) => "microphone",
+        (false, true) => "system",
+        (true, true) => "both",
+    }
+}
+
 pub const FPS_CHOICES: &[u32] = &[15, 24, 30, 60];
 pub const DELAY_CHOICES: &[u32] = &[0, 3, 5];
 
@@ -42,6 +51,10 @@ pub struct AppSettings {
     pub recordings_dir: PathBuf,
     pub fps: u32,
     pub audio: String,
+    pub mic_device_id: Option<String>,
+    pub mic_device_name: Option<String>,
+    pub system_device_id: Option<String>,
+    pub system_device_name: Option<String>,
     pub capture_delay_secs: u32,
     pub default_color: [u8; 4],
     pub default_stroke: f32,
@@ -67,6 +80,10 @@ impl Default for AppSettings {
             recordings_dir: default_recordings_dir(),
             fps: 30,
             audio: "none".to_string(),
+            mic_device_id: None,
+            mic_device_name: None,
+            system_device_id: None,
+            system_device_name: None,
             capture_delay_secs: 0,
             default_color: DEFAULT_COLOR,
             default_stroke: DEFAULT_STROKE,
@@ -82,6 +99,18 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    pub fn mic_enabled(&self) -> bool {
+        matches!(self.audio.as_str(), "microphone" | "both")
+    }
+
+    pub fn system_audio_enabled(&self) -> bool {
+        matches!(self.audio.as_str(), "system" | "both")
+    }
+
+    pub fn set_audio_toggles(&mut self, mic: bool, system: bool) {
+        self.audio = audio_mode_from_toggles(mic, system).to_string();
+    }
+
     pub fn load() -> Self {
         let path = settings_file_path();
         let Ok(raw) = fs::read_to_string(&path) else {
@@ -269,5 +298,29 @@ mod tests {
         assert!(second.to_string_lossy().ends_with(".png"));
         assert!(!second.exists());
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn audio_toggles_round_trip_and_missing_devices_default_none() {
+        let legacy: AppSettings = serde_json::from_str(r#"{"audio":"both","fps":60}"#).unwrap();
+        assert!(legacy.mic_enabled());
+        assert!(legacy.system_audio_enabled());
+        assert_eq!(legacy.mic_device_id, None);
+        assert_eq!(legacy.mic_device_name, None);
+        assert_eq!(legacy.system_device_id, None);
+        assert_eq!(legacy.system_device_name, None);
+
+        let mut s = legacy;
+        for (mic, sys, expected) in [
+            (false, false, "none"),
+            (true, false, "microphone"),
+            (false, true, "system"),
+            (true, true, "both"),
+        ] {
+            s.set_audio_toggles(mic, sys);
+            assert_eq!(s.audio, expected);
+            assert_eq!(s.mic_enabled(), mic);
+            assert_eq!(s.system_audio_enabled(), sys);
+        }
     }
 }

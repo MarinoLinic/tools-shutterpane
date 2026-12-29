@@ -57,9 +57,12 @@ By default, recording starts in **Interact** mode so clicks pass straight throug
 
 Note: Window-specific recording (`gdigrab -i title=...`) captures only the target window's graphics surface, so live desktop annotations are available for **Area** and **Full Screen** recordings. Window mode displays the compact horizontal Stop pill.
 
-### Audio and recovery
+### Audio, devices, mute, and recovery
 
-- Audio defaults to **Off**. Choose **Microphone**, **System audio**, or **Mic + System** in the hub before recording. If a requested audio device fails, Shutterpane stops with an error instead of silently recording silence.
+- Audio defaults to **Off**. Toggle **Mic** and **System** independently in the hub, in the screenshot overlay right before **Record**, or in the area-record bar. Selections persist across sessions.
+- Turning **Mic** or **System** on in the hub reveals device dropdowns listing active Windows microphones and playback outputs (defaulting to **Windows default**), with a refresh button. If a saved device is unplugged, its label stays visible as disconnected.
+- During recording, click the microphone button on the side rail (or Window recording pill) or press **`Ctrl+Shift+M`** to mute and unmute your mic live without breaking audio/video sync.
+- If a requested audio device fails, Shutterpane stops with an error instead of silently recording silence.
 - Recordings write fragmented MP4 segments and PCM WAV audio under `.screen-work\<session>` beside the output folder.
 - If a recording is interrupted by a crash or power loss, click **Recover...** in the hub and select the retained `capture.json` file to salvage a new verified MP4 without overwriting originals.
 
@@ -82,8 +85,9 @@ The portable ZIP and installer include a self-contained `bin\screen.cmd` that us
 ```powershell
 screen doctor --print-json
 screen windows --print-json
+screen audio-devices --print-json
 screen screenshot --region 0 0 640 360 --output "C:\Captures\region.png" --print-json
-screen record --duration 10 --fps 30 --audio none --output "C:\Captures\demo.mp4" --print-json
+screen record --duration 10 --fps 30 --audio both --mic-device "USB Mic" --output "C:\Captures\demo.mp4" --print-json
 screen annotate "C:\Captures\screen.png" --spec "C:\Captures\notes.json" --output "C:\Captures\review.png" --print-json
 screen recover "C:\Captures\.screen-work\SESSION" -o "C:\Captures\recovered.mp4" --print-json
 ```

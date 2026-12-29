@@ -1,6 +1,6 @@
 use crate::annotations::SelectionRect;
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -15,6 +15,19 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AudioDeviceList {
+    pub microphones: Vec<AudioDevice>,
+    pub outputs: Vec<AudioDevice>,
+}
+
 #[derive(Debug, Clone)]
 pub enum RecorderEvent {
     Started {
@@ -26,6 +39,9 @@ pub enum RecorderEvent {
         completed_fragments: u32,
     },
     State(String),
+    AudioState {
+        mic_muted: bool,
+    },
     Saved {
         file: PathBuf,
         warning: Option<String>,
@@ -45,6 +61,7 @@ struct RawBridgeMessage {
     elapsed: Option<f64>,
     completed_fragments: Option<u32>,
     state: Option<String>,
+    mic_muted: Option<bool>,
     files: Option<Vec<String>>,
     warning: Option<String>,
     error: Option<String>,
@@ -59,6 +76,8 @@ pub struct RecordStartRequest {
     pub region: Option<SelectionRect>,
     pub fps: u32,
     pub audio: String,
+    pub mic_device: Option<String>,
+    pub system_device: Option<String>,
 }
 
 pub struct RecordingSession {
@@ -86,6 +105,16 @@ impl RecordingSession {
             .arg(&req.audio)
             .arg("--output")
             .arg(&req.output);
+        if let Some(mic) = &req.mic_device
+            && !mic.trim().is_empty()
+        {
+            cmd.arg("--mic-device").arg(mic);
+        }
+        if let Some(sys) = &req.system_device
+            && !sys.trim().is_empty()
+        {
+            cmd.arg("--system-device").arg(sys);
+        }
         if let Some(title) = &req.window_title {
             cmd.arg("--window-title").arg(title);
         }
@@ -132,6 +161,9 @@ impl RecordingSession {
                         "state" => {
                             RecorderEvent::State(msg.state.unwrap_or_else(|| "finalizing".into()))
                         }
+                        "audio_state" => RecorderEvent::AudioState {
+                            mic_muted: msg.mic_muted.unwrap_or(false),
+                        },
                         "saved" => {
                             saw_terminal = true;
                             let file = msg
@@ -173,6 +205,17 @@ impl RecordingSession {
         })
     }
 
+    pub fn set_mic_muted(&mut self, muted: bool) {
+        if self.stop_sent {
+            return;
+        }
+        if let Some(stdin) = &mut self.stdin {
+            let line = if muted { "mute_mic\n" } else { "unmute_mic\n" };
+            let _ = stdin.write_all(line.as_bytes());
+            let _ = stdin.flush();
+        }
+    }
+
     pub fn stop(&mut self) {
         if self.stop_sent {
             return;
@@ -202,6 +245,45 @@ impl Drop for RecordingSession {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+pub fn list_audio_devices(repo_root: &Path) -> Result<AudioDeviceList> {
+    let script = repo_root.join("screen_tools.py");
+    let mut cmd = python_command(&script);
+    cmd.arg("audio-devices")
+        .arg("--print-json")
+        .current_dir(repo_root);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().context("Run screen_tools.py audio-devices")?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    #[derive(Deserialize)]
+    struct CliOutput {
+        exit_code: i32,
+        results: Vec<CliResult>,
+    }
+    #[derive(Deserialize)]
+    struct CliResult {
+        #[serde(default)]
+        microphones: Vec<AudioDevice>,
+        #[serde(default)]
+        outputs: Vec<AudioDevice>,
+        error: Option<String>,
+    }
+    if let Ok(parsed) = serde_json::from_str::<CliOutput>(&stdout) {
+        if parsed.exit_code == 0 {
+            if let Some(first) = parsed.results.into_iter().next() {
+                return Ok(AudioDeviceList {
+                    microphones: first.microphones,
+                    outputs: first.outputs,
+                });
+            }
+        } else if let Some(err) = parsed.results.first().and_then(|r| r.error.as_deref()) {
+            anyhow::bail!("{err}");
+        }
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    anyhow::bail!("Could not list audio devices: {}", stderr.trim());
 }
 
 pub fn run_recover(repo_root: &Path, session_dir: &Path, output_mp4: &Path) -> Result<PathBuf> {

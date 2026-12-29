@@ -77,6 +77,7 @@ fn parse_mode() -> Result<LaunchMode> {
         let mut pos = None;
         let mut region = None;
         let mut side_left = false;
+        let mut has_mic = false;
         let parse_i32 = |raw: Option<std::ffi::OsString>, label: &str| -> Result<i32> {
             raw.with_context(|| format!("Provide {label} after --region."))?
                 .to_string_lossy()
@@ -126,6 +127,8 @@ fn parse_mode() -> Result<LaunchMode> {
                     "right" => side_left = false,
                     other => anyhow::bail!("Unknown --side value: {other}"),
                 }
+            } else if arg == "--has-mic" {
+                has_mic = true;
             } else {
                 anyhow::bail!("Unknown --hud option: {}", arg.to_string_lossy());
             }
@@ -134,6 +137,7 @@ fn parse_mode() -> Result<LaunchMode> {
             pos,
             region,
             side_left,
+            has_mic,
         });
     }
     if first == "--record-region" {

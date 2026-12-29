@@ -4,7 +4,7 @@ Shutterpane runs entirely on your Windows PC.
 
 - **No network listener or uploads.** The desktop app, system tray resident, live recording overlay, and `screen` CLI do not open listening ports, phone home, collect telemetry, or upload captures.
 - **No third-party analytics.** There are no crash reporters, tracking pixels, or external fonts loaded by the app or the presentation website.
-- **Audio starts off.** Microphone and system audio capture are disabled by default. Audio is recorded only when you choose `Microphone`, `System audio`, or `Mic + System` before starting a recording.
+- **Audio starts off.** Microphone and system audio capture are disabled by default. Audio is recorded only when you turn on **Mic** and/or **System** before starting a recording (using Windows default devices unless you pick specific endpoints). You can mute the microphone live during recording with `Ctrl+Shift+M` or the HUD mute button.
 - **Local storage only.**
   - Preferences (`settings.json`) stay in `%LOCALAPPDATA%\Shutterpane`.
   - Screenshots save to the folder you pick (or stay only in the clipboard when copied).

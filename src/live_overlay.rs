@@ -1146,6 +1146,7 @@ mod host {
     const WM_APP_HIDE: u32 = WM_USER + 11;
     const HOTKEY_TOGGLE_DRAW: i32 = 201;
     const HOTKEY_CLEAR_ALL: i32 = 202;
+    const HOTKEY_TOGGLE_MUTE: i32 = 3;
     const DRAG_FLUSH_TIMER: usize = 1;
 
     fn wide(s: &str) -> Vec<u16> {
@@ -1270,6 +1271,7 @@ mod host {
         catcher_shown: bool,
         stopped: bool,
         pending_high_surrogate: Option<u16>,
+        mute_toggle_pending: Arc<AtomicBool>,
     }
 
     static HOST_PTR: OnceLock<Mutex<Option<usize>>> = OnceLock::new();
@@ -1451,6 +1453,11 @@ mod host {
                     if rt.stopped {
                         return false;
                     }
+                    if id == HOTKEY_TOGGLE_MUTE {
+                        rt.mute_toggle_pending.store(true, Ordering::Release);
+                        rt.egui_ctx.request_repaint();
+                        return true;
+                    }
                     {
                         let mut st = rt.state.lock().expect("live annotation lock");
                         match id {
@@ -1483,6 +1490,7 @@ mod host {
                 unsafe {
                     UnregisterHotKey(hwnd, HOTKEY_TOGGLE_DRAW);
                     UnregisterHotKey(hwnd, HOTKEY_CLEAR_ALL);
+                    UnregisterHotKey(hwnd, HOTKEY_TOGGLE_MUTE);
                     PostQuitMessage(0);
                 }
                 0
@@ -1678,6 +1686,8 @@ mod host {
             state: Arc<Mutex<LiveAnnotationState>>,
             fonts: FontCache,
             egui_ctx: egui::Context,
+            has_mic: bool,
+            mute_toggle_pending: Arc<AtomicBool>,
         ) -> Result<Self> {
             let marks_hwnd_slot = Arc::new(AtomicIsize::new(0));
             let stopped = Arc::new(AtomicBool::new(false));
@@ -1766,6 +1776,14 @@ mod host {
                                 MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
                                 b'X' as u32,
                             );
+                            if has_mic {
+                                RegisterHotKey(
+                                    marks_hwnd,
+                                    HOTKEY_TOGGLE_MUTE,
+                                    MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                                    b'M' as u32,
+                                );
+                            }
 
                             ShowWindow(marks_hwnd, SW_SHOW);
                             SetWindowPos(
@@ -1802,6 +1820,7 @@ mod host {
                         catcher_shown: false,
                         stopped: false,
                         pending_high_surrogate: None,
+                        mute_toggle_pending,
                     });
                     let cell = HOST_PTR.get_or_init(|| Mutex::new(None));
                     *cell.lock().expect("host ptr lock") =
@@ -1887,7 +1906,7 @@ mod host {
     use super::LiveAnnotationState;
     use crate::render::FontCache;
     use anyhow::Result;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
     pub struct LiveOverlayHost;
 
@@ -1896,6 +1915,8 @@ mod host {
             _state: Arc<Mutex<LiveAnnotationState>>,
             _fonts: FontCache,
             _egui_ctx: egui::Context,
+            _has_mic: bool,
+            _mute_toggle_pending: Arc<AtomicBool>,
         ) -> Result<Self> {
             Ok(Self)
         }

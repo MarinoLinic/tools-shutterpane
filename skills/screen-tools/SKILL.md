@@ -11,6 +11,7 @@ Use `bin/screen.cmd` by absolute path if `screen` is absent from PATH. Read `AI_
 ```powershell
 screen doctor --print-json
 screen windows --print-json
+screen audio-devices --print-json
 screen capture
 screen screenshot --region 0 0 640 360 --output "C:\Requested Folder\screen.png" --print-json
 screen record --duration 10 --fps 15 --output "C:\Requested Folder\demo.mp4" --print-json
@@ -22,7 +23,7 @@ Use explicit new output paths; existing files are always refused with no overwri
 
 Use `annotate` for saved screenshots and recordings: crop, text, arrows, translucent highlights, rectangle/circle, check/cross/plus, and point-focused `zoom` (one static `{scale,center:[x,y]}` for an image, or up to eight nonoverlapping timed windows for video). Coordinates refer to the cropped result; drawings move with camera zoom. Video exports preserve AAC audio unless `"audio":"mute"` is set.
 
-For automated recordings always supply a finite `--duration`. Defaults are 30 fps and audio off (`review`: 15 fps, audio off). Announce selected audio or desktop capture before starting. `--region X Y WIDTH HEIGHT` uses physical virtual-desktop pixels. Check `--print-json` (`exit_code`, `status`, `files`, `media`) and inspect actual frames before visual claims.
+For automated recordings always supply a finite `--duration`. Defaults are 30 fps and audio off (`review`: 15 fps, audio off). Use `audio-devices --print-json` and optional `--mic-device` / `--system-device` flags to select specific WASAPI endpoints. Announce selected audio or desktop capture before starting. `--region X Y WIDTH HEIGHT` uses physical virtual-desktop pixels. Check `--print-json` (`exit_code`, `status`, `files`, `media`) and inspect actual frames before visual claims.
 
 End every owned capture immediately after inspection or recording before replying, ensuring no FFmpeg or capture session stays open.
 

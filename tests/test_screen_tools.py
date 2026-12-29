@@ -103,6 +103,49 @@ class CaptureContracts(unittest.TestCase):
             self.assertEqual(recovery.resolve_media_binary('ffprobe'), r'C:\system\ffprobe.exe')
             which.assert_called_once_with('ffprobe')
 
+    def test_audio_devices_cli_emits_json_contract(self):
+        sample = {
+            'microphones': [{'id': 'mic-id', 'name': 'USB Mic', 'is_default': True}],
+            'outputs': [{'id': 'out-id', 'name': 'Headphones', 'is_default': True}],
+        }
+        out = io.StringIO()
+        with patch.object(screen, 'list_audio_devices', return_value=sample), contextlib.redirect_stdout(out):
+            code = screen.main(['audio-devices', '--print-json'])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload['exit_code'], 0)
+        result = payload['results'][0]
+        self.assertEqual(result['status'], 'inspected')
+        self.assertEqual(result['microphones'], sample['microphones'])
+        self.assertEqual(result['outputs'], sample['outputs'])
+
+    def test_recorder_forwards_selected_audio_devices(self):
+        recorder = screen.Recorder('ffmpeg')
+        process = Mock()
+        process.poll.return_value = 0
+        process.communicate.return_value = (None, None)
+        process.returncode = 0
+        with patch.object(screen, 'input_options', return_value=[]), \
+                patch.object(screen, 'AudioCapture') as audio, \
+                patch.object(screen.subprocess, 'Popen', return_value=process), \
+                patch.object(screen.time, 'sleep'):
+            audio.return_value.process = None
+            audio.return_value.stop.return_value = ''
+            recorder.start(
+                self.work / 'devices.mp4',
+                'desktop',
+                audio='both',
+                mic_device='mic-id',
+                system_device='out-id',
+            )
+            recorder.stop()
+        audio.assert_called_once()
+        _, kwargs = audio.call_args
+        self.assertEqual(kwargs['mic_device'], 'mic-id')
+        self.assertEqual(kwargs['system_device'], 'out-id')
+        self.assertEqual(recorder.session_data['mic_device'], 'mic-id')
+        self.assertEqual(recorder.session_data['system_device'], 'out-id')
+
 
 if __name__ == '__main__':
     unittest.main()

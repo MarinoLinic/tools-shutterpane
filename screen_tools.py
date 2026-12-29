@@ -19,7 +19,7 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from recording_audio import AudioCapture, AUDIO_CHOICES
+from recording_audio import AudioCapture, AUDIO_CHOICES, list_audio_devices
 from recording_recovery import (
     SessionLock,
     save_session,
@@ -139,6 +139,16 @@ def run_annotate(args: argparse.Namespace) -> int:
 
 
 
+def run_audio_devices(args: argparse.Namespace) -> int:
+    try:
+        devices = list_audio_devices()
+        emit(args, "inspected", **devices)
+        return 0
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        emit(args, "failed", error=str(exc))
+        return 1
+
+
 def visible_window_titles() -> list[str]:
     if os.name != "nt":
         return []
@@ -204,7 +214,7 @@ class Recorder:
             return {"completed_fragments": 0, "complete_bytes": 0, "file_bytes": 0}
         return inspect_fragments(self.video_output)
 
-    def start(self, output: Path, source: str, fps: int = 30, duration: float | None = None, region: list[int] | None = None, audio: str = 'none') -> None:
+    def start(self, output: Path, source: str, fps: int = 30, duration: float | None = None, region: list[int] | None = None, audio: str = 'none', mic_device: str | None = None, system_device: str | None = None) -> None:
         if self.process is not None:
             raise RuntimeError("Stop/finalize the previous recording before starting another.")
         if fps not in FPS_CHOICES:
@@ -231,11 +241,25 @@ class Recorder:
         self.session.mkdir()
         self.session_lock = SessionLock(self.session)
         self.session_lock.acquire()
-        self.audio = AudioCapture(self.session / 'audio', audio, duration) if audio != 'none' else None
+        self.audio = (
+            AudioCapture(
+                self.session / 'audio',
+                audio,
+                duration,
+                mic_device=mic_device,
+                system_device=system_device,
+            )
+            if audio != 'none'
+            else None
+        )
         self.video_output = self.session / 'video.mp4'
         self.output = output
         self.result = None
         self.session_data = {"version": 1, "output": str(output), "audio": audio, "video": "video.mp4", "fps": fps}
+        if mic_device:
+            self.session_data["mic_device"] = mic_device
+        if system_device:
+            self.session_data["system_device"] = system_device
         try:
             self.checkpoint("preparing")
         except BaseException:
@@ -386,6 +410,11 @@ class Recorder:
             receipt["warning"] = warning
         return receipt
 
+    def set_mic_muted(self, muted: bool) -> bool:
+        if not self.audio:
+            return False
+        return self.audio.set_mic_muted(muted)
+
     @property
     def running(self) -> bool:
         video_running = self.process is not None and self.process.poll() is None
@@ -400,11 +429,11 @@ def output_path_from(value: str | None) -> Path:
     return DEFAULT_RECORDINGS / f"screen-recording-{stamp}.mp4"
 
 
-def record_capture(output: Path, source: str, fps: int, duration: float | None, region=None, audio='none') -> dict:
+def record_capture(output: Path, source: str, fps: int, duration: float | None, region=None, audio='none', mic_device=None, system_device=None) -> dict:
     recorder = Recorder()
     try:
         try:
-            recorder.start(output, source, fps, duration, region, audio)
+            recorder.start(output, source, fps, duration, region, audio, mic_device=mic_device, system_device=system_device)
             print(f"Recording to {recorder.output} (audio: {audio}). Ctrl+C stops.", file=sys.stderr)
             while recorder.running:
                 time.sleep(0.1)
@@ -413,9 +442,14 @@ def record_capture(output: Path, source: str, fps: int, duration: float | None, 
         _, details = recorder.stop()
         if details:
             raise RuntimeError(details)
+        settings = {"fps": fps, "audio": audio}
+        if mic_device:
+            settings["mic_device"] = mic_device
+        if system_device:
+            settings["system_device"] = system_device
         return {**recorder.saved_recording(), "log": str(recorder.log_path),
                 "state": "saved", "verification": "full_decode",
-                "settings": {"fps": fps, "audio": audio},
+                "settings": settings,
                 **({"audio_work": str(recorder.audio.work)} if recorder.audio else {})}
     except BaseException:
         if recorder.process is not None:
@@ -425,7 +459,16 @@ def record_capture(output: Path, source: str, fps: int, duration: float | None, 
 
 def run_record(args: argparse.Namespace) -> int:
     try:
-        result = record_capture(output_path_from(args.output), source_from(args), args.fps, args.duration, args.region, args.audio)
+        result = record_capture(
+            output_path_from(args.output),
+            source_from(args),
+            args.fps,
+            args.duration,
+            args.region,
+            args.audio,
+            mic_device=args.mic_device,
+            system_device=args.system_device,
+        )
         emit(args, "saved", **result)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -453,16 +496,32 @@ def run_record_bridge(args: argparse.Namespace) -> int:
                 if not line:
                     stop_event.set()
                     break
-                if line.strip().lower() == "stop":
+                cmd = line.strip().lower()
+                if cmd == "stop":
                     stop_event.set()
                     break
+                if cmd == "mute_mic":
+                    muted = recorder.set_mic_muted(True)
+                    send("audio_state", mic_muted=muted)
+                elif cmd == "unmute_mic":
+                    muted = recorder.set_mic_muted(False)
+                    send("audio_state", mic_muted=muted)
         except OSError:
             stop_event.set()
 
     try:
         output = output_path_from(args.output)
         source = source_from(args)
-        recorder.start(output, source, args.fps, None, args.region, args.audio)
+        recorder.start(
+            output,
+            source,
+            args.fps,
+            None,
+            args.region,
+            args.audio,
+            mic_device=args.mic_device,
+            system_device=args.system_device,
+        )
         send(
             "started",
             output=str(recorder.output),
@@ -517,15 +576,24 @@ def run_review(args: argparse.Namespace) -> int:
             if (args.project or args.kind or args.title or args.summary or args.video or args.image
                     or args.artifact or args.record_seconds is not None or args.preview_url or args.project_path
                     or args.change or args.check or args.limitation or args.source != "desktop"
-                    or args.window_title or args.region or args.fps != 15 or args.audio != "none"):
+                    or args.window_title or args.region or args.fps != 15 or args.audio != "none"
+                    or args.mic_device or args.system_device):
                 raise ValueError("--manifest supplies the review details and uses existing files. Use only --root and --print-json with it.")
             emit(args, "saved", **create_ordered_review(args.manifest, args.root))
         else:
             if not all((args.project, args.kind, args.title, args.summary)):
                 raise ValueError("Provide --manifest or all of --project, --kind, --title and --summary.")
             def capture(output, review_args):
-                return record_capture(output, source_from(review_args), review_args.fps,
-                                      review_args.record_seconds, review_args.region, review_args.audio)
+                return record_capture(
+                    output,
+                    source_from(review_args),
+                    review_args.fps,
+                    review_args.record_seconds,
+                    review_args.region,
+                    review_args.audio,
+                    mic_device=review_args.mic_device,
+                    system_device=review_args.system_device,
+                )
             emit(args, "saved", **create_review(args, capture, probe))
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
@@ -598,7 +666,9 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--window-title", help="exact visible title from the 'windows' command")
     record.add_argument("--output", help="MP4 file path; defaults to this tool's recordings folder")
     record.add_argument("--fps", type=int, choices=FPS_CHOICES, default=30)
-    record.add_argument("--audio", choices=AUDIO_CHOICES, default='none', help="optional default-device audio; system is speaker/headphone loopback")
+    record.add_argument("--audio", choices=AUDIO_CHOICES, default='none', help="optional audio; system is speaker/headphone loopback")
+    record.add_argument("--mic-device", help="microphone endpoint ID or friendly name (default: Windows default)")
+    record.add_argument("--system-device", help="playback endpoint ID or friendly name for loopback (default: Windows default)")
     record.add_argument("--duration", type=float, help="stop automatically after this many seconds")
     record.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     record.add_argument("--print-json", action="store_true")
@@ -609,6 +679,8 @@ def build_parser() -> argparse.ArgumentParser:
     bridge.add_argument("--output")
     bridge.add_argument("--fps", type=int, choices=FPS_CHOICES, default=30)
     bridge.add_argument("--audio", choices=AUDIO_CHOICES, default='none')
+    bridge.add_argument("--mic-device")
+    bridge.add_argument("--system-device")
     bridge.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
 
     screenshot = commands.add_parser("screenshot", help="save one PNG of the primary display, window or region")
@@ -627,6 +699,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     windows = commands.add_parser("windows", help="list exact titles of visible windows")
     windows.add_argument("--print-json", action="store_true")
+
+    audio_devices = commands.add_parser("audio-devices", help="list active Windows microphones and playback outputs")
+    audio_devices.add_argument("--print-json", action="store_true")
 
     review = commands.add_parser("review", help="create a project handoff with copied evidence or ordered local links")
     review.add_argument("--manifest", help="ordered version 1 JSON review manifest")
@@ -648,6 +723,8 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--region", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
     review.add_argument("--fps", type=int, choices=FPS_CHOICES, default=15)
     review.add_argument("--audio", choices=AUDIO_CHOICES, default='none')
+    review.add_argument("--mic-device")
+    review.add_argument("--system-device")
     review.add_argument("--root", help="override the project-reviews root")
     review.add_argument("--print-json", action="store_true")
 
@@ -721,6 +798,8 @@ def main(argv: list[str] | None = None) -> int:
             for title in titles:
                 print(title)
         return 0
+    if command == "audio-devices":
+        return run_audio_devices(args)
     if command == "show":
         return run_show(args.path)
     if command == "record":

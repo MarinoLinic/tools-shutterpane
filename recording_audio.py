@@ -1,5 +1,6 @@
-"""Owned, opt-in Windows audio capture and final MP4 mux. No network or installs."""
+"""Owned, opt-in Windows audio capture, device discovery, and final MP4 mux. No network or installs."""
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,12 +11,47 @@ HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 AUDIO_CHOICES = ('none', 'microphone', 'system', 'both')
 
 
+def list_audio_devices() -> dict:
+    """List active Windows capture microphones and playback outputs via WASAPI."""
+    if os.name != 'nt':
+        raise RuntimeError('Audio device listing requires Windows.')
+    powershell = shutil.which('powershell')
+    if not powershell:
+        raise RuntimeError('Windows PowerShell is required to list WASAPI audio devices.')
+    command = [
+        powershell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', str(Path(__file__).with_name('capture_audio.ps1')),
+        '-ListDevices',
+    ]
+    result = subprocess.run(
+        command,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        encoding='utf-8',
+        errors='replace',
+        timeout=20,
+        creationflags=HIDDEN,
+    )
+    if result.returncode:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(detail or 'Could not list Windows audio devices.')
+    data = json.loads(result.stdout)
+    if not isinstance(data, dict):
+        raise RuntimeError('Unexpected audio device list format.')
+    return {
+        'microphones': list(data.get('microphones', [])),
+        'outputs': list(data.get('outputs', [])),
+    }
+
+
 class AudioCapture:
-    def __init__(self, work: Path, mode: str, duration=None):
+    def __init__(self, work: Path, mode: str, duration=None, mic_device=None, system_device=None):
         self.work, self.mode = work, mode
         self.process = None
         self.log = None
         self.duration = duration
+        self.mic_device = mic_device or None
+        self.system_device = system_device or None
 
     def prepare(self):
         powershell = shutil.which('powershell')
@@ -27,6 +63,10 @@ class AudioCapture:
                    '-File', str(Path(__file__).with_name('capture_audio.ps1')),
                    '-Work', str(self.work), '-Mode', self.mode, '-Owner', str(os.getpid()),
                    '-Duration', str(self.duration or 0)]
+        if self.mic_device:
+            command += ['-MicDevice', self.mic_device]
+        if self.system_device:
+            command += ['-SystemDevice', self.system_device]
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=self.log,
                                             stderr=self.log, creationflags=HIDDEN)
@@ -40,6 +80,17 @@ class AudioCapture:
         except BaseException:
             self.stop()
             raise
+
+    def set_mic_muted(self, muted: bool) -> bool:
+        if self.mode not in ('microphone', 'both'):
+            return False
+        sentinel = self.work / 'mic_muted'
+        if muted:
+            self.work.mkdir(parents=True, exist_ok=True)
+            sentinel.touch(exist_ok=True)
+        else:
+            sentinel.unlink(missing_ok=True)
+        return bool(muted)
 
     def error(self):
         path = self.work / 'error.txt'

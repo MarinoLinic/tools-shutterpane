@@ -8,7 +8,10 @@ use crate::{
         to_color32, toolbar_frame,
     },
     platform,
-    recorder_bridge::{RecordStartRequest, RecorderEvent, RecordingSession, run_recover},
+    recorder_bridge::{
+        AudioDeviceList, RecordStartRequest, RecorderEvent, RecordingSession, list_audio_devices,
+        run_recover,
+    },
     render::{FontCache, copy_image_to_clipboard, save_image},
     settings::{
         AUDIO_MODES, AppSettings, DEFAULT_COLOR, DELAY_CHOICES, FPS_CHOICES, HIGHLIGHT, PALETTE,
@@ -57,7 +60,7 @@ const SAGE: Color32 = Color32::from_rgb(56, 184, 134);
 const AMBER: Color32 = Color32::from_rgb(240, 185, 66);
 
 const SIDE_HUD_W: f32 = 56.0;
-const SIDE_HUD_H: f32 = 576.0;
+const SIDE_HUD_H: f32 = 608.0;
 const HUD_DRAWER_W: f32 = 248.0;
 
 #[derive(Debug, Clone)]
@@ -80,6 +83,7 @@ pub enum LaunchMode {
         pos: Option<[f32; 2]>,
         region: Option<SelectionRect>,
         side_left: bool,
+        has_mic: bool,
     },
     RenderReview {
         scenario: String,
@@ -121,7 +125,14 @@ struct HudState {
     elapsed: f64,
     phase: String,
     audio_label: String,
+    has_mic: bool,
+    mic_muted: bool,
     stopping: bool,
+}
+
+enum HudCommand {
+    Stop,
+    ToggleMicMute,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,7 +159,7 @@ struct RecentItem {
 struct HudProcess {
     child: Child,
     stdin: Option<ChildStdin>,
-    stop_rx: mpsc::Receiver<()>,
+    cmd_rx: mpsc::Receiver<HudCommand>,
 }
 
 impl HudProcess {
@@ -173,6 +184,9 @@ impl HudProcess {
                 .arg("--side")
                 .arg(if side_left { "left" } else { "right" });
         }
+        if initial.has_mic {
+            cmd.arg("--has-mic");
+        }
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -186,8 +200,14 @@ impl HudProcess {
             thread::spawn(move || {
                 let reader = BufReader::new(out);
                 for line in reader.lines().map_while(Result::ok) {
-                    if line.trim() == "stop" {
-                        let _ = tx.send(());
+                    match line.trim() {
+                        "stop" => {
+                            let _ = tx.send(HudCommand::Stop);
+                        }
+                        "toggle_mic_mute" => {
+                            let _ = tx.send(HudCommand::ToggleMicMute);
+                        }
+                        _ => {}
                     }
                 }
             });
@@ -195,7 +215,7 @@ impl HudProcess {
         let mut hud = Self {
             child,
             stdin,
-            stop_rx: rx,
+            cmd_rx: rx,
         };
         hud.update(initial);
         Ok(hud)
@@ -227,6 +247,8 @@ struct ActiveRecording {
     phase: String,
     source_label: String,
     audio_label: String,
+    has_mic: bool,
+    mic_muted: bool,
     stopping: bool,
 }
 
@@ -236,6 +258,8 @@ impl ActiveRecording {
             elapsed: self.elapsed,
             phase: self.phase.clone(),
             audio_label: self.audio_label.clone(),
+            has_mic: self.has_mic,
+            mic_muted: self.mic_muted,
             stopping: self.stopping,
         }
     }
@@ -312,7 +336,8 @@ pub fn run(mode: LaunchMode) -> Result<()> {
             pos,
             region,
             side_left,
-        } => run_hud_window(settings, fonts, pos, region, side_left),
+            has_mic,
+        } => run_hud_window(settings, fonts, pos, region, side_left, has_mic),
         LaunchMode::RenderReview { scenario, output } => {
             let review_settings = AppSettings {
                 screenshots_dir: PathBuf::from(r"Captures\Screenshots"),
@@ -339,8 +364,8 @@ fn run_hub(
 ) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([670.0, 692.0])
-            .with_min_inner_size([560.0, 540.0])
+            .with_inner_size([670.0, 772.0])
+            .with_min_inner_size([560.0, 560.0])
             .with_title("Shutterpane")
             .with_app_id("shutterpane")
             .with_icon(app_icon()),
@@ -1106,6 +1131,8 @@ struct HudApp {
     eof: Arc<AtomicBool>,
     excluded: bool,
     stop_sent: bool,
+    has_mic: bool,
+    mute_toggle_pending: Arc<AtomicBool>,
     live_state: Option<Arc<Mutex<LiveAnnotationState>>>,
     live_host: Option<LiveOverlayHost>,
     settings: AppSettings,
@@ -1192,6 +1219,12 @@ impl eframe::App for HudApp {
             self.persist_live_prefs();
         }
         let mut stop_clicked = false;
+        let mut toggle_mute_clicked = self.mute_toggle_pending.swap(false, Ordering::AcqRel);
+        if self.has_mic
+            && ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::M))
+        {
+            toggle_mute_clicked = true;
+        }
         if let Some(live_arc) = self.live_state.clone() {
             self.sync_drawer_window(&ctx);
             let mut changed_live = false;
@@ -1219,7 +1252,7 @@ impl eframe::App for HudApp {
                         {
                             open_color = true;
                         }
-                        let (stop_btn, req_drawer) = draw_side_recording_hud(
+                        let (stop_btn, mute_btn, req_drawer) = draw_side_recording_hud(
                             ui,
                             &snapshot,
                             &mut st,
@@ -1228,6 +1261,7 @@ impl eframe::App for HudApp {
                             &mut changed_live,
                         );
                         stop_clicked |= stop_btn;
+                        toggle_mute_clicked |= mute_btn;
                         if let Some(next_drawer) = req_drawer {
                             toggle_drawer = Some(next_drawer);
                         }
@@ -1284,8 +1318,15 @@ impl eframe::App for HudApp {
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ui, |ui| {
-                    stop_clicked = draw_recording_hud_pill(ui, &snapshot);
+                    let (stop_btn, mute_btn) = draw_recording_hud_pill(ui, &snapshot);
+                    stop_clicked = stop_btn;
+                    toggle_mute_clicked |= mute_btn;
                 });
+        }
+        if toggle_mute_clicked && self.has_mic && !self.stop_sent && !snapshot.stopping {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "toggle_mic_mute");
+            let _ = out.flush();
         }
         if (stop_clicked || close_req) && !self.stop_sent {
             self.stop_sent = true;
@@ -1309,17 +1350,22 @@ fn run_hud_window(
     pos: Option<[f32; 2]>,
     region: Option<SelectionRect>,
     side_left: bool,
+    has_mic: bool,
 ) -> Result<()> {
     let state = Arc::new(Mutex::new(HudState {
         audio_label: "Off".into(),
+        has_mic,
         ..Default::default()
     }));
     let eof = Arc::new(AtomicBool::new(false));
+    let mute_toggle_pending = Arc::new(AtomicBool::new(false));
     let state_clone = Arc::clone(&state);
     let eof_clone = Arc::clone(&eof);
 
     let win_size = if region.is_some() {
         [SIDE_HUD_W, SIDE_HUD_H]
+    } else if has_mic {
+        [384.0, 48.0]
     } else {
         [340.0, 48.0]
     };
@@ -1348,7 +1394,14 @@ fn run_hud_window(
             let ctx = cc.egui_ctx.clone();
             let (live_state, live_host) = if let Some(reg) = region {
                 let st = Arc::new(Mutex::new(LiveAnnotationState::new(reg, &settings)));
-                let host = LiveOverlayHost::start(Arc::clone(&st), fonts.clone(), ctx.clone()).ok();
+                let host = LiveOverlayHost::start(
+                    Arc::clone(&st),
+                    fonts.clone(),
+                    ctx.clone(),
+                    has_mic,
+                    Arc::clone(&mute_toggle_pending),
+                )
+                .ok();
                 (Some(st), host)
             } else {
                 (None, None)
@@ -1375,6 +1428,8 @@ fn run_hud_window(
                 eof,
                 excluded: false,
                 stop_sent: false,
+                has_mic,
+                mute_toggle_pending,
                 live_state,
                 live_host,
                 settings,
@@ -1401,7 +1456,7 @@ fn run_render_review(
             (1240.0, 740.0, false)
         }
         "hud" => (SIDE_HUD_W, SIDE_HUD_H, false),
-        _ => (670.0, 692.0, true),
+        _ => (670.0, 772.0, true),
     };
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -1498,6 +1553,8 @@ fn run_render_review(
                         phase: "recording".into(),
                         source_label: "Area 820 × 490".into(),
                         audio_label: "Mic".into(),
+                        has_mic: true,
+                        mic_muted: false,
                         stopping: false,
                     });
                 }
@@ -1511,6 +1568,8 @@ fn run_render_review(
                         phase: "recording".into(),
                         source_label: "Area 960 × 540".into(),
                         audio_label: "Off".into(),
+                        has_mic: false,
+                        mic_muted: false,
                         stopping: false,
                     });
                     app.status = StatusBanner {
@@ -1538,10 +1597,33 @@ fn run_render_review(
                         phase: "recording".into(),
                         source_label: "Area 960 × 540".into(),
                         audio_label: "Mic".into(),
+                        has_mic: true,
+                        mic_muted: false,
                         stopping: false,
                     });
                 }
                 _ => {
+                    app.settings.set_audio_toggles(true, false);
+                    app.audio_devices = AudioDeviceList {
+                        microphones: vec![
+                            crate::recorder_bridge::AudioDevice {
+                                id: "mic-1".into(),
+                                name: "USB Studio Microphone".into(),
+                                is_default: true,
+                            },
+                            crate::recorder_bridge::AudioDevice {
+                                id: "mic-2".into(),
+                                name: "Headset Microphone".into(),
+                                is_default: false,
+                            },
+                        ],
+                        outputs: vec![crate::recorder_bridge::AudioDevice {
+                            id: "out-1".into(),
+                            name: "Speakers (Realtek High Definition Audio)".into(),
+                            is_default: true,
+                        }],
+                    };
+                    app.audio_devices_loaded = true;
                     app.recent.push(RecentItem {
                         path: None,
                         label: "Screenshot_20261216_120000.png".into(),
@@ -1701,6 +1783,10 @@ struct ShutterpaneApp {
     tray_status: platform::TrayHotkeyStatus,
     run_at_startup: bool,
     last_tray_poll: Option<Instant>,
+    audio_devices: AudioDeviceList,
+    audio_devices_loaded: bool,
+    audio_devices_rx: Option<mpsc::Receiver<std::result::Result<AudioDeviceList, String>>>,
+    audio_devices_error: Option<String>,
 }
 
 impl ShutterpaneApp {
@@ -1745,6 +1831,47 @@ impl ShutterpaneApp {
             tray_status: platform::tray_hotkey_status(),
             run_at_startup: platform::is_run_at_startup_enabled(),
             last_tray_poll: Some(Instant::now()),
+            audio_devices: AudioDeviceList::default(),
+            audio_devices_loaded: false,
+            audio_devices_rx: None,
+            audio_devices_error: None,
+        }
+    }
+
+    fn refresh_audio_devices(&mut self, ctx: &egui::Context) {
+        if self.audio_devices_rx.is_some() || self.review_mode.is_some() {
+            return;
+        }
+        let Some(repo_root) = self.repo_root.clone() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.audio_devices_rx = Some(rx);
+        self.audio_devices_error = None;
+        let repaint = ctx.clone();
+        thread::spawn(move || {
+            let res = list_audio_devices(&repo_root).map_err(|e| e.to_string());
+            let _ = tx.send(res);
+            repaint.request_repaint();
+        });
+    }
+
+    fn poll_audio_devices(&mut self) {
+        let Some(rx) = &self.audio_devices_rx else {
+            return;
+        };
+        if let Ok(res) = rx.try_recv() {
+            self.audio_devices_rx = None;
+            self.audio_devices_loaded = true;
+            match res {
+                Ok(list) => {
+                    self.audio_devices = list;
+                    self.audio_devices_error = None;
+                }
+                Err(err) => {
+                    self.audio_devices_error = Some(err);
+                }
+            }
         }
     }
 
@@ -1939,9 +2066,20 @@ impl ShutterpaneApp {
             return;
         };
         let mut hud_stop = false;
+        let mut hud_toggle_mute = false;
         if let Some(hud) = &rec.hud {
-            // Never leave an invisible recorder running if the controls exit.
-            hud_stop = !matches!(hud.stop_rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+            loop {
+                match hud.cmd_rx.try_recv() {
+                    Ok(HudCommand::Stop) => hud_stop = true,
+                    Ok(HudCommand::ToggleMicMute) => hud_toggle_mute = true,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    // Never leave an invisible recorder running if the controls exit.
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        hud_stop = true;
+                        break;
+                    }
+                }
+            }
         }
 
         let mut drained = Vec::new();
@@ -1994,6 +2132,10 @@ impl ShutterpaneApp {
                     };
                     hud_dirty = true;
                 }
+                RecorderEvent::AudioState { mic_muted } => {
+                    rec.mic_muted = mic_muted;
+                    hud_dirty = true;
+                }
                 RecorderEvent::Saved { file, warning } => {
                     if let Some(mut s) = rec.session.take() {
                         s.wait_and_cleanup();
@@ -2042,6 +2184,13 @@ impl ShutterpaneApp {
                     }
                 }
             }
+        }
+        if hud_toggle_mute && rec.has_mic && !rec.stopping {
+            rec.mic_muted = !rec.mic_muted;
+            if let Some(session) = &mut rec.session {
+                session.set_mic_muted(rec.mic_muted);
+            }
+            hud_dirty = true;
         }
         if hud_dirty {
             rec.push_hud();
@@ -2114,6 +2263,25 @@ impl ShutterpaneApp {
             .unwrap_or("Off")
             .to_string();
 
+        let has_mic = self.settings.mic_enabled();
+        let has_system = self.settings.system_audio_enabled();
+        let mic_device = has_mic
+            .then(|| {
+                self.settings
+                    .mic_device_id
+                    .clone()
+                    .or_else(|| self.settings.mic_device_name.clone())
+            })
+            .flatten();
+        let system_device = has_system
+            .then(|| {
+                self.settings
+                    .system_device_id
+                    .clone()
+                    .or_else(|| self.settings.system_device_name.clone())
+            })
+            .flatten();
+
         // A selected area can overlap the hub just as a full display can.
         self.hide_hub(ctx);
 
@@ -2125,6 +2293,8 @@ impl ShutterpaneApp {
             region,
             fps: self.settings.fps,
             audio: self.settings.audio.clone(),
+            mic_device,
+            system_device,
         };
         match RecordingSession::start(&req) {
             Ok(session) => {
@@ -2136,6 +2306,8 @@ impl ShutterpaneApp {
                     phase: "preparing".into(),
                     source_label: source_label.clone(),
                     audio_label,
+                    has_mic,
+                    mic_muted: false,
                     stopping: false,
                 };
                 let live_region = if let Some(r) = region {
@@ -2591,32 +2763,244 @@ impl ShutterpaneApp {
                                         let _ = self.settings.save();
                                     }
                                 }
-                                ui.add_space(16.0);
+                                ui.add_space(12.0);
                                 ui.label(RichText::new("Audio").size(12.5).color(MUTED));
-                                let current_audio = AUDIO_MODES
-                                    .iter()
-                                    .find(|(k, _)| *k == self.settings.audio)
-                                    .map(|(_, v)| *v)
-                                    .unwrap_or("Off");
-                                egui::ComboBox::from_id_salt("audio_picker")
-                                    .width(136.0)
-                                    .selected_text(current_audio)
-                                    .show_ui(ui, |ui| {
-                                        for &(key, label) in AUDIO_MODES {
-                                            if ui
-                                                .selectable_value(
-                                                    &mut self.settings.audio,
-                                                    key.to_string(),
-                                                    label,
-                                                )
-                                                .changed()
+                                let mut mic_on = self.settings.mic_enabled();
+                                let mut sys_on = self.settings.system_audio_enabled();
+                                if audio_toggle_pill(
+                                    ui,
+                                    if mic_on { Icon::Mic } else { Icon::MicOff },
+                                    "Mic",
+                                    mic_on,
+                                    "Record microphone voice input",
+                                ) {
+                                    mic_on = !mic_on;
+                                    self.settings.set_audio_toggles(mic_on, sys_on);
+                                    let _ = self.settings.save();
+                                    if mic_on && !self.audio_devices_loaded {
+                                        self.refresh_audio_devices(&ctx);
+                                    }
+                                }
+                                if audio_toggle_pill(
+                                    ui,
+                                    if sys_on { Icon::Speaker } else { Icon::SpeakerOff },
+                                    "System",
+                                    sys_on,
+                                    "Record speaker/headphone loopback audio",
+                                ) {
+                                    sys_on = !sys_on;
+                                    self.settings.set_audio_toggles(mic_on, sys_on);
+                                    let _ = self.settings.save();
+                                    if sys_on && !self.audio_devices_loaded {
+                                        self.refresh_audio_devices(&ctx);
+                                    }
+                                }
+                            });
+                        });
+
+                        let show_mic_row = self.settings.mic_enabled();
+                        let show_sys_row = self.settings.system_audio_enabled();
+                        if show_mic_row || show_sys_row {
+                            ui.add_space(6.0);
+                            let mut refresh_clicked = false;
+                            if show_mic_row {
+                                ui.horizontal(|ui| {
+                                    ui.add_enabled_ui(!is_recording, |ui| {
+                                        ui.allocate_ui_with_layout(
+                                            vec2(48.0, 24.0),
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                ui.label(RichText::new("Mic").size(12.0).color(MUTED));
+                                            },
+                                        );
+                                        let combo_w = (ui.available_width() - 38.0).max(160.0);
+                                        let current_label = match (
+                                            &self.settings.mic_device_id,
+                                            &self.settings.mic_device_name,
+                                        ) {
+                                            (None, _) => "Windows default".to_string(),
+                                            (Some(id), saved_name) => self
+                                                .audio_devices
+                                                .microphones
+                                                .iter()
+                                                .find(|d| d.id == *id)
+                                                .map(|d| {
+                                                    if d.is_default {
+                                                        format!("{} (Default)", d.name)
+                                                    } else {
+                                                        d.name.clone()
+                                                    }
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    format!(
+                                                        "{} (Disconnected)",
+                                                        saved_name.as_deref().unwrap_or("Saved mic")
+                                                    )
+                                                }),
+                                        };
+                                        egui::ComboBox::from_id_salt("mic_device_picker")
+                                            .width(combo_w)
+                                            .selected_text(truncate_label(&current_label, 48))
+                                            .show_ui(ui, |ui| {
+                                                let is_default_sel =
+                                                    self.settings.mic_device_id.is_none();
+                                                if ui
+                                                    .selectable_label(is_default_sel, "Windows default")
+                                                    .clicked()
+                                                {
+                                                    self.settings.mic_device_id = None;
+                                                    self.settings.mic_device_name = None;
+                                                    let _ = self.settings.save();
+                                                }
+                                                for dev in &self.audio_devices.microphones {
+                                                    let label = if dev.is_default {
+                                                        format!("{} (Default)", dev.name)
+                                                    } else {
+                                                        dev.name.clone()
+                                                    };
+                                                    let sel = self
+                                                        .settings
+                                                        .mic_device_id
+                                                        .as_deref()
+                                                        == Some(dev.id.as_str());
+                                                    if ui.selectable_label(sel, label).clicked() {
+                                                        self.settings.mic_device_id =
+                                                            Some(dev.id.clone());
+                                                        self.settings.mic_device_name =
+                                                            Some(dev.name.clone());
+                                                        let _ = self.settings.save();
+                                                    }
+                                                }
+                                            });
+                                        let (rr, rresp) = ui
+                                            .allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+                                        ui.painter().rect_filled(
+                                            rr,
+                                            6.0,
+                                            if rresp.hovered() { CTRL_HOVER } else { CTRL },
+                                        );
+                                        icons::draw(ui.painter(), rr.shrink(4.0), Icon::Refresh, INK);
+                                        if rresp
+                                            .on_hover_text("Refresh audio devices")
+                                            .clicked()
+                                        {
+                                            refresh_clicked = true;
+                                        }
+                                    });
+                                });
+                            }
+                            if show_sys_row {
+                                ui.horizontal(|ui| {
+                                    ui.add_enabled_ui(!is_recording, |ui| {
+                                        ui.allocate_ui_with_layout(
+                                            vec2(48.0, 24.0),
+                                            Layout::left_to_right(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new("Output").size(12.0).color(MUTED),
+                                                );
+                                            },
+                                        );
+                                        let reserve = if show_mic_row { 0.0 } else { 38.0 };
+                                        let combo_w = (ui.available_width() - reserve).max(160.0);
+                                        let current_label = match (
+                                            &self.settings.system_device_id,
+                                            &self.settings.system_device_name,
+                                        ) {
+                                            (None, _) => "Windows default".to_string(),
+                                            (Some(id), saved_name) => self
+                                                .audio_devices
+                                                .outputs
+                                                .iter()
+                                                .find(|d| d.id == *id)
+                                                .map(|d| {
+                                                    if d.is_default {
+                                                        format!("{} (Default)", d.name)
+                                                    } else {
+                                                        d.name.clone()
+                                                    }
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    format!(
+                                                        "{} (Disconnected)",
+                                                        saved_name
+                                                            .as_deref()
+                                                            .unwrap_or("Saved output")
+                                                    )
+                                                }),
+                                        };
+                                        egui::ComboBox::from_id_salt("sys_device_picker")
+                                            .width(combo_w)
+                                            .selected_text(truncate_label(&current_label, 48))
+                                            .show_ui(ui, |ui| {
+                                                let is_default_sel =
+                                                    self.settings.system_device_id.is_none();
+                                                if ui
+                                                    .selectable_label(is_default_sel, "Windows default")
+                                                    .clicked()
+                                                {
+                                                    self.settings.system_device_id = None;
+                                                    self.settings.system_device_name = None;
+                                                    let _ = self.settings.save();
+                                                }
+                                                for dev in &self.audio_devices.outputs {
+                                                    let label = if dev.is_default {
+                                                        format!("{} (Default)", dev.name)
+                                                    } else {
+                                                        dev.name.clone()
+                                                    };
+                                                    let sel = self
+                                                        .settings
+                                                        .system_device_id
+                                                        .as_deref()
+                                                        == Some(dev.id.as_str());
+                                                    if ui.selectable_label(sel, label).clicked() {
+                                                        self.settings.system_device_id =
+                                                            Some(dev.id.clone());
+                                                        self.settings.system_device_name =
+                                                            Some(dev.name.clone());
+                                                        let _ = self.settings.save();
+                                                    }
+                                                }
+                                            });
+                                        if !show_mic_row {
+                                            let (rr, rresp) = ui.allocate_exact_size(
+                                                vec2(28.0, 26.0),
+                                                Sense::click(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                rr,
+                                                6.0,
+                                                if rresp.hovered() { CTRL_HOVER } else { CTRL },
+                                            );
+                                            icons::draw(
+                                                ui.painter(),
+                                                rr.shrink(4.0),
+                                                Icon::Refresh,
+                                                INK,
+                                            );
+                                            if rresp
+                                                .on_hover_text("Refresh audio devices")
+                                                .clicked()
                                             {
-                                                let _ = self.settings.save();
+                                                refresh_clicked = true;
                                             }
                                         }
                                     });
-                            });
-                        });
+                                });
+                            }
+                            if let Some(err) = &self.audio_devices_error {
+                                ui.label(
+                                    RichText::new(truncate_label(err, 72))
+                                        .size(11.0)
+                                        .color(AMBER),
+                                )
+                                .on_hover_text(err);
+                            }
+                            if refresh_clicked {
+                                self.refresh_audio_devices(&ctx);
+                            }
+                        }
 
                         ui.add_space(10.0);
                         // Status banner row.
@@ -2882,6 +3266,11 @@ impl eframe::App for ShutterpaneApp {
 
         self.poll_background(ctx);
         self.poll_recording(ctx);
+        self.poll_audio_devices();
+
+        if !self.audio_devices_loaded && self.audio_devices_rx.is_none() {
+            self.refresh_audio_devices(ctx);
+        }
 
         if !self.root_hidden
             && self
@@ -3025,6 +3414,8 @@ impl eframe::App for ShutterpaneApp {
                                     elapsed: 14.2,
                                     phase: "recording".into(),
                                     audio_label: "Mic".into(),
+                                    has_mic: true,
+                                    mic_muted: false,
                                     stopping: false,
                                 });
                             if let Some(live) = &mut self.review_live {
@@ -3085,9 +3476,11 @@ impl eframe::App for ShutterpaneApp {
     }
 }
 
-fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> bool {
+fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> (bool, bool) {
     let mut stop_clicked = false;
+    let mut toggle_mute_clicked = false;
     let rect = ui.max_rect();
+    let right_reserve = if hud.has_mic { 122.0 } else { 84.0 };
     Frame::new()
         .fill(Color32::from_rgb(22, 27, 34))
         .stroke(Stroke::new(1.2, BORDER))
@@ -3096,7 +3489,7 @@ fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> bool {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let drag = ui.interact(
-                    Rect::from_min_size(rect.min, vec2(rect.width() - 84.0, rect.height())),
+                    Rect::from_min_size(rect.min, vec2((rect.width() - right_reserve).max(40.0), rect.height())),
                     ui.scope_id().with("hud_drag"),
                     Sense::click_and_drag(),
                 );
@@ -3119,6 +3512,10 @@ fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> bool {
                     "verifying" => "Checking video…".to_owned(),
                     "publishing" => "Saving…".to_owned(),
                     _ if hud.stopping => "Finishing…".to_owned(),
+                    "recording" if hud.has_mic && hud.mic_muted => format!(
+                        "Audio: {}",
+                        if hud.audio_label == "Mic + System" { "Sys (mic muted)" } else { "Muted" }
+                    ),
                     "recording" => format!("Audio: {}", hud.audio_label),
                     _ => "Starting…".to_owned(),
                 };
@@ -3139,13 +3536,47 @@ fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> bool {
                     {
                         stop_clicked = true;
                     }
+                    if hud.has_mic {
+                        let (mr, mresp) =
+                            ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
+                        let bg = if hud.mic_muted {
+                            AMBER
+                        } else if mresp.hovered() {
+                            Color32::from_rgb(137, 240, 215)
+                        } else {
+                            ACCENT
+                        };
+                        ui.painter().rect_filled(mr, 6.0, bg);
+                        icons::draw(
+                            ui.painter(),
+                            mr.shrink(6.0),
+                            if hud.mic_muted { Icon::MicOff } else { Icon::Mic },
+                            ACCENT_INK,
+                        );
+                        let tip = if hud.mic_muted {
+                            "Unmute microphone (Ctrl+Shift+M)"
+                        } else {
+                            "Mute microphone (Ctrl+Shift+M)"
+                        };
+                        if mresp.on_hover_text(tip).clicked() && !hud.stopping {
+                            toggle_mute_clicked = true;
+                        }
+                    }
                 });
             });
         });
-    stop_clicked
+    (stop_clicked, toggle_mute_clicked)
 }
 
-fn compact_audio_label(label: &str) -> &'static str {
+fn compact_audio_label(label: &str, mic_muted: bool) -> &'static str {
+    if mic_muted {
+        return match label {
+            "Mic + System" | "Both" => "Sys",
+            "Microphone" | "Mic" => "Muted",
+            "System audio" | "Sys" => "Sys",
+            _ => "Off",
+        };
+    }
     match label {
         "Microphone" | "Mic" => "Mic",
         "System audio" | "Sys" => "Sys",
@@ -3161,8 +3592,9 @@ fn draw_side_recording_hud(
     drawer: HudDrawer,
     allow_drag: bool,
     changed: &mut bool,
-) -> (bool, Option<HudDrawer>) {
+) -> (bool, bool, Option<HudDrawer>) {
     let mut stop_clicked = false;
+    let mut toggle_mute_clicked = false;
     let mut toggle_drawer = None;
 
     toolbar_frame()
@@ -3195,7 +3627,7 @@ fn draw_side_recording_hud(
                     "verifying" => "Check",
                     "publishing" => "Save",
                     _ if hud.stopping => "End",
-                    "recording" => compact_audio_label(&hud.audio_label),
+                    "recording" => compact_audio_label(&hud.audio_label, hud.mic_muted),
                     _ => "Init",
                 };
                 ui.painter().text(
@@ -3203,7 +3635,7 @@ fn draw_side_recording_hud(
                     Align2::CENTER_CENTER,
                     sub,
                     FontId::proportional(9.5),
-                    MUTED,
+                    if hud.has_mic && hud.mic_muted { AMBER } else { MUTED },
                 );
 
                 ui.add_space(2.0);
@@ -3219,6 +3651,48 @@ fn draw_side_recording_hud(
                     .clicked()
                 {
                     stop_clicked = true;
+                }
+
+                // Live microphone mute toggle (enabled only when recording with mic).
+                let mute_enabled = hud.has_mic && !hud.stopping;
+                let (mr, mresp) = ui.allocate_exact_size(
+                    vec2(42.0, 24.0),
+                    if mute_enabled { Sense::click() } else { Sense::hover() },
+                );
+                let (mbg, mfg, micon, mtip) = if !hud.has_mic {
+                    (
+                        CTRL,
+                        Color32::from_rgb(94, 88, 108),
+                        Icon::MicOff,
+                        "Microphone off for this recording",
+                    )
+                } else if hud.mic_muted {
+                    (
+                        if mresp.hovered() && mute_enabled {
+                            Color32::from_rgb(248, 204, 102)
+                        } else {
+                            AMBER
+                        },
+                        ACCENT_INK,
+                        Icon::MicOff,
+                        "Microphone muted (Ctrl+Shift+M to unmute)",
+                    )
+                } else {
+                    (
+                        if mresp.hovered() && mute_enabled {
+                            Color32::from_rgb(137, 240, 215)
+                        } else {
+                            ACCENT
+                        },
+                        ACCENT_INK,
+                        Icon::Mic,
+                        "Mute microphone (Ctrl+Shift+M)",
+                    )
+                };
+                ui.painter().rect_filled(mr, 5.0, mbg);
+                icons::draw(ui.painter(), mr.shrink(3.5), micon, mfg);
+                if mresp.on_hover_text(mtip).clicked() && mute_enabled {
+                    toggle_mute_clicked = true;
                 }
 
                 ui.add_space(2.0);
@@ -3368,7 +3842,7 @@ fn draw_side_recording_hud(
             });
         });
 
-    (stop_clicked, toggle_drawer)
+    (stop_clicked, toggle_mute_clicked, toggle_drawer)
 }
 
 fn draw_hud_drawer(
@@ -3769,6 +4243,52 @@ fn recording_hud_layout(region: Option<SelectionRect>) -> ((f32, f32), bool) {
     };
     let y = ry.clamp(p_top + 8.0, (p_bottom - SIDE_HUD_H - 8.0).max(p_top + 8.0));
     ((x, y), side_left)
+}
+
+fn audio_toggle_pill(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    tooltip: &str,
+) -> bool {
+    let font = FontId::proportional(12.2);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), INK)
+        .size()
+        .x;
+    let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 34.0, 28.0), Sense::click());
+    let bg = if selected {
+        if resp.hovered() {
+            Color32::from_rgb(137, 240, 215)
+        } else {
+            ACCENT
+        }
+    } else if resp.hovered() {
+        CTRL_HOVER
+    } else {
+        CTRL
+    };
+    let fg = if selected { ACCENT_INK } else { INK };
+    let border = if selected || resp.hovered() {
+        ACCENT
+    } else {
+        BORDER
+    };
+    ui.painter().rect_filled(rect, 6.0, bg);
+    ui.painter()
+        .rect_stroke(rect, 6.0, Stroke::new(1.0, border), StrokeKind::Inside);
+    let ir = Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), vec2(15.0, 15.0));
+    icons::draw(ui.painter(), ir, icon, fg);
+    ui.painter().text(
+        pos2(rect.left() + 25.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp.on_hover_text(tooltip).clicked()
 }
 
 fn pill_toggle(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
