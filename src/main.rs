@@ -65,6 +65,20 @@ fn parse_mode() -> Result<LaunchMode> {
     }
     if first == "--hud" {
         let mut pos = None;
+        let mut region = None;
+        let mut side_left = false;
+        let parse_i32 = |raw: Option<std::ffi::OsString>, label: &str| -> Result<i32> {
+            raw.with_context(|| format!("Provide {label} after --region."))?
+                .to_string_lossy()
+                .parse()
+                .with_context(|| format!("Invalid {label} for --region."))
+        };
+        let parse_u32 = |raw: Option<std::ffi::OsString>, label: &str| -> Result<u32> {
+            raw.with_context(|| format!("Provide {label} after --region."))?
+                .to_string_lossy()
+                .parse()
+                .with_context(|| format!("Invalid {label} for --region."))
+        };
         while let Some(arg) = args.next() {
             if arg == "--pos" {
                 let x_raw = args
@@ -82,11 +96,35 @@ fn parse_mode() -> Result<LaunchMode> {
                     .parse()
                     .context("Invalid Y coordinate for --pos.")?;
                 pos = Some([x, y]);
+            } else if arg == "--region" {
+                let x = parse_i32(args.next(), "X")?;
+                let y = parse_i32(args.next(), "Y")?;
+                let width = parse_u32(args.next(), "width")?.max(1);
+                let height = parse_u32(args.next(), "height")?.max(1);
+                region = Some(SelectionRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                });
+            } else if arg == "--side" {
+                let val = args
+                    .next()
+                    .context("Provide left or right after --side.")?;
+                match val.to_string_lossy().as_ref() {
+                    "left" => side_left = true,
+                    "right" => side_left = false,
+                    other => anyhow::bail!("Unknown --side value: {other}"),
+                }
             } else {
                 anyhow::bail!("Unknown --hud option: {}", arg.to_string_lossy());
             }
         }
-        return Ok(LaunchMode::Hud { pos });
+        return Ok(LaunchMode::Hud {
+            pos,
+            region,
+            side_left,
+        });
     }
     if first == "--record-region" {
         let parse_i32 = |raw: Option<std::ffi::OsString>, label: &str| -> Result<i32> {

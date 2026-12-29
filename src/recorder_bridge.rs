@@ -248,6 +248,22 @@ fn python_command(script: &Path) -> Command {
         cmd.arg("-X").arg("utf8").arg(script);
         return cmd;
     }
+    let bundled_candidates = [
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join("runtime").join("python").join("python.exe"))),
+        script
+            .parent()
+            .and_then(Path::parent)
+            .map(|root| root.join("runtime").join("python").join("python.exe")),
+    ];
+    for candidate in bundled_candidates.into_iter().flatten() {
+        if candidate.is_file() {
+            let mut cmd = Command::new(candidate);
+            cmd.arg("-X").arg("utf8").arg(script);
+            return cmd;
+        }
+    }
     #[cfg(windows)]
     {
         if command_exists("py") {

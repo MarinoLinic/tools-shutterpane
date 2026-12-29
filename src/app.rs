@@ -1,20 +1,25 @@
 use crate::{
-    annotations::SelectionRect,
+    annotations::{Annotation, HighlightStyle, SelectionRect, TextFont, Tool},
     icons::{self, Icon},
-    overlay::{OverlayMode, OverlayOutcome, OverlayState, build_synthetic_review_desktop},
+    live_overlay::{LIVE_TOOLS, LiveAnnotationState, LiveOverlayHost},
+    overlay::{
+        ActivePopover, OverlayMode, OverlayOutcome, OverlayState, PickerColor, StyleTarget,
+        TEXT_THEMES, build_synthetic_review_desktop, compact_icon_button, mini_swatch,
+        to_color32, toolbar_frame,
+    },
     platform,
     recorder_bridge::{RecordStartRequest, RecorderEvent, RecordingSession, run_recover},
     render::{FontCache, copy_image_to_clipboard, save_image},
     settings::{
-        AUDIO_MODES, AppSettings, DELAY_CHOICES, FPS_CHOICES, resolve_repo_root,
-        unique_recording_path, unique_screenshot_path,
+        AUDIO_MODES, AppSettings, DEFAULT_COLOR, DELAY_CHOICES, FPS_CHOICES, HIGHLIGHT, PALETTE,
+        TEXT_BG, TEXT_INK, resolve_repo_root, unique_recording_path, unique_screenshot_path,
     },
 };
 use anyhow::{Context, Result};
 use chrono::Local;
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Rect, RichText,
-    Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, ViewportBuilder,
+    Align, Align2, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Order, Rect,
+    RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Vec2, ViewportBuilder,
     ViewportCommand, WindowLevel, pos2, vec2,
 };
 use image::RgbaImage;
@@ -51,6 +56,10 @@ const CRIMSON: Color32 = Color32::from_rgb(199, 50, 67);
 const SAGE: Color32 = Color32::from_rgb(56, 184, 134);
 const AMBER: Color32 = Color32::from_rgb(240, 185, 66);
 
+const SIDE_HUD_W: f32 = 56.0;
+const SIDE_HUD_H: f32 = 576.0;
+const HUD_DRAWER_W: f32 = 248.0;
+
 #[derive(Debug, Clone)]
 pub enum LaunchMode {
     Hub {
@@ -68,6 +77,8 @@ pub enum LaunchMode {
     },
     Hud {
         pos: Option<[f32; 2]>,
+        region: Option<SelectionRect>,
+        side_left: bool,
     },
     RenderReview {
         scenario: String,
@@ -140,14 +151,28 @@ struct HudProcess {
 }
 
 impl HudProcess {
-    fn spawn(pos: (f32, f32), initial: &HudState) -> Result<Self> {
+    fn spawn(
+        pos: (f32, f32),
+        region: Option<SelectionRect>,
+        side_left: bool,
+        initial: &HudState,
+    ) -> Result<Self> {
         let exe = std::env::current_exe().context("Locate Shutterpane executable")?;
         let mut cmd = Command::new(exe);
         cmd.arg("--hud")
             .arg("--pos")
             .arg(format!("{:.1}", pos.0))
-            .arg(format!("{:.1}", pos.1))
-            .stdin(Stdio::piped())
+            .arg(format!("{:.1}", pos.1));
+        if let Some(r) = region {
+            cmd.arg("--region")
+                .arg(r.x.to_string())
+                .arg(r.y.to_string())
+                .arg(r.width.to_string())
+                .arg(r.height.to_string())
+                .arg("--side")
+                .arg(if side_left { "left" } else { "right" });
+        }
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         #[cfg(windows)]
@@ -280,7 +305,11 @@ pub fn run(mode: LaunchMode) -> Result<()> {
             image_path,
             delete_after_load,
         } => run_pin_window(settings, fonts, image_path, delete_after_load),
-        LaunchMode::Hud { pos } => run_hud_window(fonts, pos),
+        LaunchMode::Hud {
+            pos,
+            region,
+            side_left,
+        } => run_hud_window(settings, fonts, pos, region, side_left),
         LaunchMode::RenderReview { scenario, output } => {
             let review_settings = AppSettings {
                 screenshots_dir: PathBuf::from(r"Captures\Screenshots"),
@@ -299,10 +328,12 @@ fn ensure_installed_tray() -> Result<()> {
     let Some(appdata) = std::env::var_os("APPDATA") else { return Ok(()) };
     let shortcut = PathBuf::from(appdata)
         .join(r"Microsoft\Windows\Start Menu\Programs\Startup\Shutterpane.lnk");
-    if std::env::current_exe()?.with_file_name("repo_path.txt").is_file()
-        && shortcut.is_file()
-        && !crate::tray::is_running()
-    {
+    let exe = std::env::current_exe()?;
+    let installed_engine = exe.with_file_name("repo_path.txt").is_file()
+        || exe
+            .parent()
+            .is_some_and(|d| d.join("engine").join("screen_tools.py").is_file());
+    if installed_engine && shortcut.is_file() && !crate::tray::is_running() {
         spawn_self_detached(&["--tray".into()]).context("Start Shutterpane in the tray")?;
     }
     Ok(())
@@ -1070,16 +1101,78 @@ fn run_pin_window(
     .map_err(|err| anyhow::anyhow!(err.to_string()))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HudDrawer {
+    None,
+    Color,
+    Style,
+}
+
 struct HudApp {
     state: Arc<Mutex<HudState>>,
     eof: Arc<AtomicBool>,
     excluded: bool,
     stop_sent: bool,
+    live_state: Option<Arc<Mutex<LiveAnnotationState>>>,
+    live_host: Option<LiveOverlayHost>,
+    settings: AppSettings,
+    drawer: HudDrawer,
+    drawer_left: bool,
+    rail_anchor_pos: Option<egui::Pos2>,
+    last_drawer_open: bool,
+    picker: PickerColor,
+    prefs_saved: bool,
+}
+
+impl HudApp {
+    fn persist_live_prefs(&mut self) {
+        if self.prefs_saved {
+            return;
+        }
+        if let Some(live) = &self.live_state {
+            let st = live.lock().expect("live annotation lock");
+            st.persist_preferences(&mut self.settings);
+            let _ = self.settings.save();
+            self.prefs_saved = true;
+        }
+    }
+
+    fn sync_drawer_window(&mut self, ctx: &egui::Context) {
+        let open = self.drawer != HudDrawer::None;
+        if open == self.last_drawer_open {
+            if !open
+                && let Some(outer) = ctx.input(|i| i.viewport().outer_rect)
+            {
+                self.rail_anchor_pos = Some(outer.min);
+            }
+            return;
+        }
+        let target_w = if open {
+            SIDE_HUD_W + HUD_DRAWER_W + 6.0
+        } else {
+            SIDE_HUD_W
+        };
+        if let Some(anchor) = self.rail_anchor_pos {
+            let x = if self.drawer_left && open {
+                (anchor.x - (HUD_DRAWER_W + 6.0)).max(0.0)
+            } else {
+                anchor.x
+            };
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(x, anchor.y)));
+        }
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(target_w, SIDE_HUD_H)));
+        self.last_drawer_open = open;
+        self.excluded = false;
+    }
 }
 
 impl eframe::App for HudApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.eof.load(Ordering::SeqCst) {
+            if let Some(host) = &self.live_host {
+                host.hide_and_stop();
+            }
+            self.persist_live_prefs();
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -1087,6 +1180,10 @@ impl eframe::App for HudApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.eof.load(Ordering::SeqCst) {
+            if let Some(host) = &self.live_host {
+                host.hide_and_stop();
+            }
+            self.persist_live_prefs();
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -1095,17 +1192,117 @@ impl eframe::App for HudApp {
         }
         let close_req = ctx.input(|i| i.viewport().close_requested());
         let snapshot = self.state.lock().expect("hud state lock").clone();
+        if snapshot.stopping {
+            if let Some(host) = &self.live_host {
+                host.hide_and_stop();
+            }
+            self.persist_live_prefs();
+        }
         let mut stop_clicked = false;
-        egui::CentralPanel::default()
-            .frame(Frame::NONE)
-            .show(ui, |ui| {
-                stop_clicked = draw_recording_hud_pill(ui, &snapshot);
-            });
+        if let Some(live_arc) = self.live_state.clone() {
+            self.sync_drawer_window(&ctx);
+            let mut changed_live = false;
+            let mut open_color = false;
+            let mut toggle_drawer = None;
+            let drawer = self.drawer;
+            let drawer_left = self.drawer_left;
+            let mut picker = PickerColor::new(self.picker.color().to_array());
+            egui::CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ui, |ui| {
+                    let mut st = live_arc.lock().expect("live annotation lock");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if drawer_left
+                            && drawer != HudDrawer::None
+                            && draw_hud_drawer(
+                                ui,
+                                &mut st,
+                                drawer,
+                                &mut picker,
+                                &mut changed_live,
+                                &mut toggle_drawer,
+                            )
+                        {
+                            open_color = true;
+                        }
+                        let (stop_btn, req_drawer) = draw_side_recording_hud(
+                            ui,
+                            &snapshot,
+                            &mut st,
+                            drawer,
+                            true,
+                            &mut changed_live,
+                        );
+                        stop_clicked |= stop_btn;
+                        if let Some(next_drawer) = req_drawer {
+                            toggle_drawer = Some(next_drawer);
+                        }
+                        if !drawer_left
+                            && drawer != HudDrawer::None
+                            && draw_hud_drawer(
+                                ui,
+                                &mut st,
+                                drawer,
+                                &mut picker,
+                                &mut changed_live,
+                                &mut toggle_drawer,
+                            )
+                        {
+                            open_color = true;
+                        }
+                    });
+                });
+            self.picker = picker;
+            if open_color {
+                let target_ink = {
+                    let st = live_arc.lock().expect("live annotation lock");
+                    if st.popover_target == ActivePopover::Fill {
+                        if st.style_target() == StyleTarget::Text {
+                            st.text_bg_color
+                        } else {
+                            st.shape_fill_color
+                        }
+                    } else {
+                        st.active_ink()
+                    }
+                };
+                self.picker = PickerColor::new(target_ink);
+                self.drawer = HudDrawer::Color;
+            } else if let Some(next_drawer) = toggle_drawer {
+                if next_drawer == HudDrawer::Color {
+                    let mut st = live_arc.lock().expect("live annotation lock");
+                    st.popover_target = ActivePopover::Color;
+                    self.picker = PickerColor::new(st.active_ink());
+                }
+                self.drawer = if self.drawer == next_drawer && !open_color {
+                    HudDrawer::None
+                } else {
+                    next_drawer
+                };
+            }
+            if changed_live {
+                if let Some(host) = &self.live_host {
+                    host.notify_update();
+                }
+                ctx.request_repaint();
+            }
+        } else {
+            egui::CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ui, |ui| {
+                    stop_clicked = draw_recording_hud_pill(ui, &snapshot);
+                });
+        }
         if (stop_clicked || close_req) && !self.stop_sent {
             self.stop_sent = true;
             if let Ok(mut st) = self.state.lock() {
                 st.stopping = true;
             }
+            if let Some(host) = &self.live_host {
+                host.hide_and_stop();
+            }
+            self.persist_live_prefs();
             let mut out = std::io::stdout().lock();
             let _ = writeln!(out, "stop");
             let _ = out.flush();
@@ -1113,7 +1310,13 @@ impl eframe::App for HudApp {
     }
 }
 
-fn run_hud_window(fonts: FontCache, pos: Option<[f32; 2]>) -> Result<()> {
+fn run_hud_window(
+    settings: AppSettings,
+    fonts: FontCache,
+    pos: Option<[f32; 2]>,
+    region: Option<SelectionRect>,
+    side_left: bool,
+) -> Result<()> {
     let state = Arc::new(Mutex::new(HudState {
         audio_label: "Off".into(),
         ..Default::default()
@@ -1122,13 +1325,18 @@ fn run_hud_window(fonts: FontCache, pos: Option<[f32; 2]>) -> Result<()> {
     let state_clone = Arc::clone(&state);
     let eof_clone = Arc::clone(&eof);
 
+    let win_size = if region.is_some() {
+        [SIDE_HUD_W, SIDE_HUD_H]
+    } else {
+        [340.0, 48.0]
+    };
     let mut vp = ViewportBuilder::default()
         .with_title("Shutterpane HUD")
         .with_decorations(false)
         .with_always_on_top()
         .with_resizable(false)
         .with_taskbar(false)
-        .with_inner_size([340.0, 48.0])
+        .with_inner_size(win_size)
         .with_app_id("shutterpane")
         .with_icon(app_icon());
     if let Some([x, y]) = pos {
@@ -1145,6 +1353,14 @@ fn run_hud_window(fonts: FontCache, pos: Option<[f32; 2]>) -> Result<()> {
         Box::new(move |cc| {
             configure_theme(&cc.egui_ctx, &fonts);
             let ctx = cc.egui_ctx.clone();
+            let (live_state, live_host) = if let Some(reg) = region {
+                let st = Arc::new(Mutex::new(LiveAnnotationState::new(reg, &settings)));
+                let host = LiveOverlayHost::start(Arc::clone(&st), fonts.clone(), ctx.clone()).ok();
+                (Some(st), host)
+            } else {
+                (None, None)
+            };
+            let initial_picker = PickerColor::new(settings.default_color);
             thread::spawn(move || {
                 let stdin = std::io::stdin();
                 for line in stdin.lock().lines() {
@@ -1166,6 +1382,15 @@ fn run_hud_window(fonts: FontCache, pos: Option<[f32; 2]>) -> Result<()> {
                 eof,
                 excluded: false,
                 stop_sent: false,
+                live_state,
+                live_host,
+                settings,
+                drawer: HudDrawer::None,
+                drawer_left: side_left,
+                rail_anchor_pos: pos.map(|[x, y]| pos2(x, y)),
+                last_drawer_open: false,
+                picker: initial_picker,
+                prefs_saved: false,
             }))
         }),
     )
@@ -1179,8 +1404,10 @@ fn run_render_review(
     fonts: FontCache,
 ) -> Result<()> {
     let (w, h, decorations) = match scenario.as_str() {
-        "overlay" | "text" | "palette" | "highlight" | "redact" => (1240.0, 740.0, false),
-        "hud" => (340.0, 48.0, false),
+        "overlay" | "text" | "palette" | "highlight" | "redact" | "live-recording" => {
+            (1240.0, 740.0, false)
+        }
+        "hud" => (SIDE_HUD_W, SIDE_HUD_H, false),
         _ => (670.0, 648.0, true),
     };
     let options = eframe::NativeOptions {
@@ -1211,6 +1438,74 @@ fn run_render_review(
                     st.setup_review_fixture(&scenario);
                     app.review_overlay = Some(st);
                 }
+                "live-recording" => {
+                    let desktop = build_synthetic_review_desktop(1240, 740);
+                    let mut st = OverlayState::new(desktop, OverlayMode::Capture, &app.settings);
+                    st.selection = Some(SelectionRect {
+                        x: 190,
+                        y: 120,
+                        width: 820,
+                        height: 490,
+                    });
+                    st.doc.push(Annotation::Highlighter {
+                        style: HighlightStyle::Line,
+                        points: vec![[235.0, 232.0], [560.0, 232.0]],
+                        color: [255, 214, 10, 96],
+                        stroke: 8.0,
+                    });
+                    st.doc.push(Annotation::Rect {
+                        min: [600.0, 260.0],
+                        max: [950.0, 420.0],
+                        color: [48, 209, 88, 255],
+                        stroke: 3.5,
+                        fill: Some([48, 209, 88, 36]),
+                    });
+                    st.doc.push(Annotation::Arrow {
+                        start: [502.0, 338.0],
+                        end: [596.0, 326.0],
+                        color: [97, 226, 198, 255],
+                        stroke: 4.5,
+                    });
+                    st.doc.push(Annotation::Step {
+                        center: [586.0, 260.0],
+                        number: 1,
+                        color: [255, 59, 48, 255],
+                        radius: 15.0,
+                    });
+                    st.doc.push(Annotation::Text {
+                        pos: [235.0, 320.0],
+                        max_width: 260.0,
+                        fixed_width: false,
+                        content: "Live callout while recording".to_string(),
+                        color: [255, 255, 255, 255],
+                        font: TextFont::default(),
+                        font_size: 21.0,
+                        bg_color: Some(TEXT_BG),
+                    });
+                    st.doc.selected = None;
+                    app.review_overlay = Some(st);
+                    let mut live = LiveAnnotationState::new(
+                        SelectionRect {
+                            x: 190,
+                            y: 120,
+                            width: 820,
+                            height: 490,
+                        },
+                        &app.settings,
+                    );
+                    live.set_tool(Tool::Arrow);
+                    app.review_live = Some(live);
+                    app.recording = Some(ActiveRecording {
+                        session: None,
+                        shade: None,
+                        hud: None,
+                        elapsed: 14.2,
+                        phase: "recording".into(),
+                        source_label: "Area 820 × 490".into(),
+                        audio_label: "Mic".into(),
+                        stopping: false,
+                    });
+                }
                 "recording" => {
                     app.record_source = RecordSource::Area;
                     app.recording = Some(ActiveRecording {
@@ -1229,6 +1524,17 @@ fn run_render_review(
                     };
                 }
                 "hud" => {
+                    let mut live = LiveAnnotationState::new(
+                        SelectionRect {
+                            x: 0,
+                            y: 0,
+                            width: 960,
+                            height: 540,
+                        },
+                        &app.settings,
+                    );
+                    live.set_tool(Tool::Arrow);
+                    app.review_live = Some(live);
                     app.recording = Some(ActiveRecording {
                         session: None,
                         shade: None,
@@ -1385,6 +1691,7 @@ struct ShutterpaneApp {
     capture_seq: u64,
     pending_initial_region: Option<SelectionRect>,
     review_overlay: Option<OverlayState>,
+    review_live: Option<LiveAnnotationState>,
     record_source: RecordSource,
     window_titles: Vec<String>,
     selected_window: String,
@@ -1425,6 +1732,7 @@ impl ShutterpaneApp {
             capture_seq: 0,
             pending_initial_region: initial_record_region,
             review_overlay: None,
+            review_live: None,
             record_source: RecordSource::Area,
             window_titles: Vec::new(),
             selected_window: String::new(),
@@ -1820,8 +2128,21 @@ impl ShutterpaneApp {
                     audio_label,
                     stopping: false,
                 };
-                let hud_pos = recording_hud_position(region);
-                match HudProcess::spawn(hud_pos, &rec.hud_state()) {
+                let live_region = if let Some(r) = region {
+                    Some(r)
+                } else if source == "desktop" {
+                    let (px, py, pw, ph) = platform::primary_screen_rect();
+                    Some(SelectionRect {
+                        x: px,
+                        y: py,
+                        width: pw,
+                        height: ph,
+                    })
+                } else {
+                    None
+                };
+                let (hud_pos, side_left) = recording_hud_layout(live_region);
+                match HudProcess::spawn(hud_pos, live_region, side_left, &rec.hud_state()) {
                     Ok(hud) => rec.hud = Some(hud),
                     Err(_) => {
                         rec.shade = None;
@@ -2460,6 +2781,93 @@ impl eframe::App for ShutterpaneApp {
                             }
                         });
                 }
+                "live-recording" => {
+                    egui::CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ui, |ui| {
+                            if let Some(ov) = &mut self.review_overlay {
+                                let screen = ui.max_rect();
+                                let painter = ui.painter_at(screen);
+                                // Re-use synthetic desktop painting via a cropped frame look.
+                                let img = egui::ColorImage::from_rgba_premultiplied(
+                                    [ov.desktop.width as usize, ov.desktop.height as usize],
+                                    ov.desktop.pixels.as_raw(),
+                                );
+                                let tex = ctx.load_texture(
+                                    "live_review_bg",
+                                    img,
+                                    TextureOptions::NEAREST,
+                                );
+                                painter.image(
+                                    tex.id(),
+                                    screen,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                let sel_ui = Rect::from_min_max(pos2(190.0, 120.0), pos2(1010.0, 610.0));
+                                let veil = Color32::from_rgba_unmultiplied(11, 14, 20, 145);
+                                painter.rect_filled(Rect::from_min_max(screen.min, pos2(screen.max.x, sel_ui.top())), 0.0, veil);
+                                painter.rect_filled(Rect::from_min_max(pos2(screen.min.x, sel_ui.bottom()), screen.max), 0.0, veil);
+                                painter.rect_filled(Rect::from_min_max(pos2(screen.min.x, sel_ui.top()), pos2(sel_ui.left(), sel_ui.bottom())), 0.0, veil);
+                                painter.rect_filled(Rect::from_min_max(pos2(sel_ui.right(), sel_ui.top()), pos2(screen.max.x, sel_ui.bottom())), 0.0, veil);
+                                if let Ok(composited) = crate::render::composite_selection(
+                                    &ov.desktop.pixels,
+                                    (ov.desktop.origin_x, ov.desktop.origin_y),
+                                    ov.selection.unwrap(),
+                                    &ov.doc.items,
+                                    &self.fonts,
+                                ) {
+                                    let ci = egui::ColorImage::from_rgba_unmultiplied(
+                                        [composited.width() as usize, composited.height() as usize],
+                                        composited.as_raw(),
+                                    );
+                                    let ctex = ctx.load_texture("live_review_sel", ci, TextureOptions::NEAREST);
+                                    painter.image(ctex.id(), sel_ui, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                                }
+                                painter.rect_stroke(sel_ui, 0.0, Stroke::new(2.0, Color32::from_rgba_unmultiplied(97, 226, 198, 225)), StrokeKind::Inside);
+                                // Small "Live drawing · excluded rail" callout pill above the top edge.
+                                egui::Area::new(egui::Id::unique("live_review_badge"))
+                                    .order(Order::Middle)
+                                    .fixed_pos(pos2(sel_ui.left(), sel_ui.top() - 36.0))
+                                    .show(&ctx, |ui| {
+                                        Frame::new()
+                                            .fill(Color32::from_rgba_unmultiplied(20, 25, 33, 238))
+                                            .stroke(Stroke::new(1.0, BORDER))
+                                            .corner_radius(6)
+                                            .inner_margin(Margin::symmetric(10, 4))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new("Recording 820 × 490 px   ·   Draw mode active (Ctrl+Shift+D)")
+                                                        .font(FontId::monospace(12.0))
+                                                        .color(INK),
+                                                );
+                                            });
+                                    });
+                                // Place the actual Side Recording HUD right beside the recording frame.
+                                let state = self
+                                    .recording
+                                    .as_ref()
+                                    .map(ActiveRecording::hud_state)
+                                    .unwrap_or_default();
+                                egui::Area::new(egui::Id::unique("live_review_rail"))
+                                    .order(Order::Foreground)
+                                    .fixed_pos(pos2(sel_ui.right() + 10.0, sel_ui.top()))
+                                    .show(&ctx, |ui| {
+                                        if let Some(live) = &mut self.review_live {
+                                            let mut changed = false;
+                                            let _ = draw_side_recording_hud(
+                                                ui,
+                                                &state,
+                                                live,
+                                                HudDrawer::None,
+                                                false,
+                                                &mut changed,
+                                            );
+                                        }
+                                    });
+                            }
+                        });
+                }
                 "hud" => {
                     egui::CentralPanel::default()
                         .frame(Frame::NONE)
@@ -2474,7 +2882,19 @@ impl eframe::App for ShutterpaneApp {
                                     audio_label: "Mic".into(),
                                     stopping: false,
                                 });
-                            let _ = draw_recording_hud_pill(ui, &state);
+                            if let Some(live) = &mut self.review_live {
+                                let mut changed = false;
+                                let _ = draw_side_recording_hud(
+                                    ui,
+                                    &state,
+                                    live,
+                                    HudDrawer::None,
+                                    false,
+                                    &mut changed,
+                                );
+                            } else {
+                                let _ = draw_recording_hud_pill(ui, &state);
+                            }
                         });
                 }
                 _ => {
@@ -2580,26 +3000,630 @@ fn draw_recording_hud_pill(ui: &mut egui::Ui, hud: &HudState) -> bool {
     stop_clicked
 }
 
-fn recording_hud_position(region: Option<SelectionRect>) -> (f32, f32) {
+fn compact_audio_label(label: &str) -> &'static str {
+    match label {
+        "Microphone" | "Mic" => "Mic",
+        "System audio" | "Sys" => "Sys",
+        "Mic + System" | "Both" => "Both",
+        _ => "Off",
+    }
+}
+
+fn draw_side_recording_hud(
+    ui: &mut egui::Ui,
+    hud: &HudState,
+    live: &mut LiveAnnotationState,
+    drawer: HudDrawer,
+    allow_drag: bool,
+    changed: &mut bool,
+) -> (bool, Option<HudDrawer>) {
+    let mut stop_clicked = false;
+    let mut toggle_drawer = None;
+
+    toolbar_frame()
+        .inner_margin(Margin::symmetric(5, 6))
+        .show(ui, |ui| {
+            ui.set_width(SIDE_HUD_W - 12.0);
+            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+            ui.vertical_centered(|ui| {
+                // Draggable status header: dot + timer + audio badge.
+                let (hdr_rect, hdr_resp) =
+                    ui.allocate_exact_size(vec2(SIDE_HUD_W - 12.0, 32.0), Sense::click_and_drag());
+                if allow_drag && hdr_resp.drag_started_by(egui::PointerButton::Primary) {
+                    ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                let dot_color = if hud.stopping || hud.phase != "recording" {
+                    AMBER
+                } else {
+                    CRIMSON
+                };
+                ui.painter()
+                    .circle_filled(pos2(hdr_rect.center().x, hdr_rect.top() + 5.0), 4.0, dot_color);
+                ui.painter().text(
+                    pos2(hdr_rect.center().x, hdr_rect.top() + 18.0),
+                    Align2::CENTER_CENTER,
+                    format_elapsed(hud.elapsed),
+                    FontId::monospace(10.5),
+                    INK,
+                );
+                let sub = match hud.phase.as_str() {
+                    "verifying" => "Check",
+                    "publishing" => "Save",
+                    _ if hud.stopping => "End",
+                    "recording" => compact_audio_label(&hud.audio_label),
+                    _ => "Init",
+                };
+                ui.painter().text(
+                    pos2(hdr_rect.center().x, hdr_rect.top() + 29.0),
+                    Align2::CENTER_CENTER,
+                    sub,
+                    FontId::proportional(9.5),
+                    MUTED,
+                );
+
+                ui.add_space(2.0);
+                if ui
+                    .add_enabled(
+                        !hud.stopping,
+                        egui::Button::new(RichText::new("Stop").size(10.5).color(INK).strong())
+                            .fill(CRIMSON)
+                            .corner_radius(CornerRadius::same(5))
+                            .min_size(vec2(42.0, 23.0)),
+                    )
+                    .on_hover_text("Stop recording and save MP4")
+                    .clicked()
+                {
+                    stop_clicked = true;
+                }
+
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(2.0);
+
+                // Interact / pass-through toggle.
+                if compact_icon_button(
+                    ui,
+                    Icon::Interact,
+                    !live.draw_active,
+                    !hud.stopping,
+                    28.0,
+                    "Interact with apps (Esc / Ctrl+Shift+D)",
+                ) {
+                    live.set_interact_mode();
+                    *changed = true;
+                }
+
+                for &tool in LIVE_TOOLS {
+                    let active = live.draw_active && live.tool == tool;
+                    let tip = format!("{} ({})", tool.label(), tool.shortcut());
+                    if compact_icon_button(ui, Icon::from(tool), active, !hud.stopping, 28.0, &tip) {
+                        if active {
+                            live.set_interact_mode();
+                        } else {
+                            live.set_tool(tool);
+                        }
+                        *changed = true;
+                    }
+                }
+
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(2.0);
+
+                // Color swatch button.
+                let ink = live.active_ink();
+                let (swatch_rect, swatch_resp) =
+                    ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
+                ui.painter().rect_filled(
+                    swatch_rect,
+                    6.0,
+                    if drawer == HudDrawer::Color {
+                        Color32::from_rgb(35, 75, 73)
+                    } else if swatch_resp.hovered() {
+                        CTRL_HOVER
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                );
+                ui.painter()
+                    .circle_filled(swatch_rect.center(), 7.5, to_color32(ink));
+                ui.painter()
+                    .circle_stroke(swatch_rect.center(), 8.0, Stroke::new(1.1, INK));
+                if swatch_resp.on_hover_text("Color palette").clicked() {
+                    toggle_drawer = Some(HudDrawer::Color);
+                }
+
+                // Size / style drawer button.
+                let size_label = if live.style_target() == StyleTarget::Text {
+                    format!("{}p", live.font_size.round() as i32)
+                } else {
+                    format!("{}px", live.stroke.round() as i32)
+                };
+                let (size_rect, size_resp) =
+                    ui.allocate_exact_size(vec2(34.0, 24.0), Sense::click());
+                ui.painter().rect_filled(
+                    size_rect,
+                    6.0,
+                    if drawer == HudDrawer::Style || size_resp.hovered() {
+                        Color32::from_rgb(53, 64, 78)
+                    } else {
+                        CTRL
+                    },
+                );
+                ui.painter().text(
+                    size_rect.center(),
+                    Align2::CENTER_CENTER,
+                    size_label,
+                    FontId::monospace(10.0),
+                    INK,
+                );
+                if size_resp
+                    .on_hover_text("Stroke, font, and fill options")
+                    .clicked()
+                {
+                    toggle_drawer = Some(HudDrawer::Style);
+                }
+
+                ui.add_space(2.0);
+                ui.separator();
+                ui.add_space(2.0);
+
+                if compact_icon_button(
+                    ui,
+                    Icon::Undo,
+                    false,
+                    live.doc.can_undo(),
+                    26.0,
+                    "Undo (Ctrl+Z)",
+                ) && live.undo()
+                {
+                    *changed = true;
+                }
+                if compact_icon_button(
+                    ui,
+                    Icon::Redo,
+                    false,
+                    live.doc.can_redo(),
+                    26.0,
+                    "Redo (Ctrl+Y)",
+                ) && live.redo()
+                {
+                    *changed = true;
+                }
+                if compact_icon_button(
+                    ui,
+                    if live.marks_visible {
+                        Icon::Eye
+                    } else {
+                        Icon::EyeOff
+                    },
+                    !live.marks_visible,
+                    true,
+                    26.0,
+                    if live.marks_visible {
+                        "Hide marks from recording"
+                    } else {
+                        "Show marks in recording"
+                    },
+                ) {
+                    live.toggle_visibility();
+                    *changed = true;
+                }
+                if compact_icon_button(
+                    ui,
+                    Icon::ClearAll,
+                    false,
+                    !live.doc.items.is_empty() || live.text_draft.is_some(),
+                    26.0,
+                    "Clear all marks (Ctrl+Shift+X)",
+                ) {
+                    live.clear_all();
+                    *changed = true;
+                }
+            });
+        });
+
+    (stop_clicked, toggle_drawer)
+}
+
+fn draw_hud_drawer(
+    ui: &mut egui::Ui,
+    live: &mut LiveAnnotationState,
+    drawer: HudDrawer,
+    picker: &mut PickerColor,
+    changed: &mut bool,
+    toggle_drawer: &mut Option<HudDrawer>,
+) -> bool {
+    let mut open_color_for_fill = false;
+    toolbar_frame()
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(HUD_DRAWER_W - 22.0);
+            ui.spacing_mut().item_spacing = vec2(5.0, 7.0);
+            match drawer {
+                HudDrawer::Color => {
+                    let is_fill = live.popover_target == ActivePopover::Fill;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if is_fill { "Fill color" } else { "Ink color" }).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Reset").clicked() {
+                                live.palette = PALETTE;
+                                live.color = DEFAULT_COLOR;
+                                live.highlight_color = HIGHLIGHT;
+                                live.text_ink = TEXT_INK;
+                                live.text_bg_color = TEXT_BG;
+                                live.text_bg_enabled = true;
+                                live.shape_fill_color = [255, 59, 48, 72];
+                                let next = match (is_fill, live.style_target()) {
+                                    (true, StyleTarget::Text) => TEXT_BG,
+                                    (true, _) => live.shape_fill_color,
+                                    (false, StyleTarget::Text) => TEXT_INK,
+                                    (false, StyleTarget::Highlighter) => HIGHLIGHT,
+                                    _ => DEFAULT_COLOR,
+                                };
+                                live.apply_color(next, is_fill);
+                                *changed = true;
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        let cur = picker.color().to_array();
+                        for rgba in live.palette {
+                            if mini_swatch(ui, rgba, rgba == cur, "Apply color") {
+                                live.apply_color(rgba, is_fill);
+                                *changed = true;
+                                *toggle_drawer = Some(HudDrawer::None);
+                            }
+                        }
+                    });
+                    ui.separator();
+                    picker.show(ui);
+                    ui.horizontal(|ui| {
+                        let rgba = picker.color().to_array();
+                        let sw = ui.allocate_space(vec2(22.0, 22.0)).1;
+                        ui.painter().rect_filled(sw, 5.0, picker.color());
+                        ui.monospace(format!("#{:02X}{:02X}{:02X}", rgba[0], rgba[1], rgba[2]));
+                        if ui.button("Add").clicked() {
+                            let idx = live.palette.iter().position(|v| *v == rgba).unwrap_or(7);
+                            live.palette[..=idx].rotate_right(1);
+                            live.palette[0] = rgba;
+                            live.apply_color(rgba, is_fill);
+                            *changed = true;
+                            *toggle_drawer = Some(HudDrawer::None);
+                        }
+                        if ui.button("Apply").clicked() {
+                            live.apply_color(rgba, is_fill);
+                            *changed = true;
+                            *toggle_drawer = Some(HudDrawer::None);
+                        }
+                    });
+                }
+                HudDrawer::Style => {
+                    let target = live.style_target();
+                    ui.label(RichText::new("Style").strong());
+                    match target {
+                        StyleTarget::Text => {
+                            let mut face = live
+                                .text_draft
+                                .as_ref()
+                                .map(|d| d.font)
+                                .unwrap_or(live.text_font);
+                            let mut cur_sz = live
+                                .text_draft
+                                .as_ref()
+                                .map(|d| d.font_size)
+                                .unwrap_or(live.font_size);
+                            let mut cur_ink = live
+                                .text_draft
+                                .as_ref()
+                                .map(|d| d.color)
+                                .unwrap_or(live.text_ink);
+                            let mut cur_bg = if let Some(d) = &live.text_draft {
+                                d.bg_color
+                            } else {
+                                live.text_bg_enabled.then_some(live.text_bg_color)
+                            };
+                            let mut dirty = false;
+                            egui::ComboBox::from_id_salt("live_label_font")
+                                .width(150.0)
+                                .selected_text(RichText::new(face.label()).font(face.id(13.0)))
+                                .show_ui(ui, |ui| {
+                                    for font in TextFont::ALL {
+                                        if font.available() != font {
+                                            continue;
+                                        }
+                                        let name = RichText::new(font.label()).font(font.id(14.0));
+                                        if ui.selectable_value(&mut face, font, name).clicked() {
+                                            dirty = true;
+                                        }
+                                    }
+                                });
+                            ui.horizontal(|ui| {
+                                if ui.button("−").clicked() {
+                                    cur_sz = (cur_sz - 2.0).clamp(12.0, 96.0);
+                                    dirty = true;
+                                }
+                                ui.monospace(format!("{}pt", cur_sz.round() as i32));
+                                if ui.button("+").clicked() {
+                                    cur_sz = (cur_sz + 2.0).clamp(12.0, 96.0);
+                                    dirty = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                for &(tip, ink, bg) in TEXT_THEMES {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(vec2(34.0, 28.0), Sense::click());
+                                    ui.painter().rect_filled(r.shrink(2.0), 5.0, to_color32(bg));
+                                    ui.painter().text(
+                                        r.center(),
+                                        Align2::CENTER_CENTER,
+                                        "Aa",
+                                        FontId::proportional(13.0),
+                                        to_color32(ink),
+                                    );
+                                    if cur_ink == ink && cur_bg == Some(bg) {
+                                        ui.painter().rect_stroke(
+                                            r,
+                                            6.0,
+                                            Stroke::new(1.5, ACCENT),
+                                            StrokeKind::Inside,
+                                        );
+                                    }
+                                    if resp.on_hover_text(tip).clicked() {
+                                        cur_ink = ink;
+                                        cur_bg = Some(bg);
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                let mut fill_on = cur_bg.is_some();
+                                if ui.selectable_label(fill_on, "Fill").clicked() {
+                                    fill_on = !fill_on;
+                                    cur_bg = fill_on.then_some([
+                                        live.text_bg_color[0],
+                                        live.text_bg_color[1],
+                                        live.text_bg_color[2],
+                                        live.text_bg_color[3].max(40),
+                                    ]);
+                                    dirty = true;
+                                }
+                                if let Some(mut bg) = cur_bg {
+                                    if mini_swatch(ui, bg, false, "Fill color") {
+                                        live.popover_target = ActivePopover::Fill;
+                                        open_color_for_fill = true;
+                                    }
+                                    let mut pct = ((bg[3] as f32 / 255.0) * 100.0).round() as u32;
+                                    if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).changed() {
+                                        bg[3] = ((pct as f32 / 100.0) * 255.0).round() as u8;
+                                        cur_bg = Some(bg);
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                            if dirty {
+                                live.text_font = face;
+                                live.font_size = cur_sz;
+                                live.text_ink = cur_ink;
+                                live.text_bg_enabled = cur_bg.is_some();
+                                if let Some(bg) = cur_bg {
+                                    live.text_bg_color = bg;
+                                }
+                                if let Some(d) = &mut live.text_draft {
+                                    d.font = face;
+                                    d.font_size = cur_sz;
+                                    d.color = cur_ink;
+                                    d.bg_color = cur_bg;
+                                } else if let Some(idx) = live.doc.selected
+                                    && let Some(Annotation::Text {
+                                        font,
+                                        font_size,
+                                        color,
+                                        bg_color,
+                                        ..
+                                    }) = live.doc.items.get_mut(idx)
+                                {
+                                    *font = face;
+                                    *font_size = cur_sz;
+                                    *color = cur_ink;
+                                    *bg_color = cur_bg;
+                                }
+                                live.notify_style_changed();
+                                *changed = true;
+                            }
+                        }
+                        StyleTarget::Shape => {
+                            let mut cur_stroke = live.stroke;
+                            let mut cur_fill =
+                                live.shape_fill_enabled.then_some(live.shape_fill_color);
+                            if let Some(idx) = live.doc.selected
+                                && let Some(
+                                    Annotation::Rect { stroke, fill, .. }
+                                    | Annotation::Ellipse { stroke, fill, .. },
+                                ) = live.doc.items.get(idx)
+                            {
+                                cur_stroke = *stroke;
+                                cur_fill = *fill;
+                            }
+                            let mut dirty = false;
+                            ui.horizontal(|ui| {
+                                if ui.button("−").clicked() {
+                                    cur_stroke = (cur_stroke - 1.0).clamp(1.0, 24.0);
+                                    dirty = true;
+                                }
+                                ui.monospace(format!("{}px", cur_stroke.round() as i32));
+                                if ui.button("+").clicked() {
+                                    cur_stroke = (cur_stroke + 1.0).clamp(1.0, 24.0);
+                                    dirty = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                let mut fill_on = cur_fill.is_some();
+                                if ui.selectable_label(fill_on, "Fill").clicked() {
+                                    fill_on = !fill_on;
+                                    cur_fill = fill_on.then_some([
+                                        live.shape_fill_color[0],
+                                        live.shape_fill_color[1],
+                                        live.shape_fill_color[2],
+                                        live.shape_fill_color[3].max(48),
+                                    ]);
+                                    dirty = true;
+                                }
+                                if let Some(mut fc) = cur_fill {
+                                    if mini_swatch(ui, fc, false, "Fill color") {
+                                        live.popover_target = ActivePopover::Fill;
+                                        open_color_for_fill = true;
+                                    }
+                                    let mut pct = ((fc[3] as f32 / 255.0) * 100.0).round() as u32;
+                                    if ui.add(egui::Slider::new(&mut pct, 5..=100).suffix("%")).changed() {
+                                        fc[3] = ((pct as f32 / 100.0) * 255.0).round() as u8;
+                                        cur_fill = Some(fc);
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                            if dirty {
+                                live.stroke = cur_stroke;
+                                live.shape_fill_enabled = cur_fill.is_some();
+                                if let Some(fc) = cur_fill {
+                                    live.shape_fill_color = fc;
+                                }
+                                if let Some(idx) = live.doc.selected
+                                    && let Some(
+                                        Annotation::Rect { stroke, fill, .. }
+                                        | Annotation::Ellipse { stroke, fill, .. },
+                                    ) = live.doc.items.get_mut(idx)
+                                {
+                                    *stroke = cur_stroke;
+                                    *fill = cur_fill;
+                                }
+                                live.notify_style_changed();
+                                *changed = true;
+                            }
+                        }
+                        StyleTarget::Highlighter => {
+                            let mut style = live.highlight_style;
+                            let mut alpha = live.highlighter_alpha;
+                            if let Some(idx) = live.doc.selected
+                                && let Some(Annotation::Highlighter { style: s, color, .. }) =
+                                    live.doc.items.get(idx)
+                            {
+                                style = *s;
+                                alpha = color[3];
+                            }
+                            let mut dirty = false;
+                            ui.horizontal(|ui| {
+                                for (mode, name) in [
+                                    (HighlightStyle::Line, "Line"),
+                                    (HighlightStyle::Box, "Box"),
+                                    (HighlightStyle::Freehand, "Freehand"),
+                                ] {
+                                    if ui.selectable_label(style == mode, name).clicked() {
+                                        style = mode;
+                                        dirty = true;
+                                    }
+                                }
+                            });
+                            let mut pct = ((alpha as f32 / 255.0) * 100.0).round() as u32;
+                            if ui
+                                .add(egui::Slider::new(&mut pct, 15..=85).suffix("%").text("Opacity"))
+                                .changed()
+                            {
+                                alpha = ((pct as f32 / 100.0) * 255.0).round() as u8;
+                                dirty = true;
+                            }
+                            if dirty {
+                                live.highlight_style = style;
+                                live.highlighter_alpha = alpha;
+                                if let Some(idx) = live.doc.selected
+                                    && let Some(Annotation::Highlighter { style: s, color, .. }) =
+                                        live.doc.items.get_mut(idx)
+                                {
+                                    *s = style;
+                                    color[3] = alpha;
+                                }
+                                live.notify_style_changed();
+                                *changed = true;
+                            }
+                        }
+                        StyleTarget::None | StyleTarget::Redact => {
+                            ui.horizontal(|ui| {
+                                for (label, w) in [("Thin", 2.0), ("Med", 4.0), ("Bold", 8.0), ("Wide", 14.0)] {
+                                    if ui.selectable_label((live.stroke - w).abs() < 0.8, label).clicked() {
+                                        live.stroke = w;
+                                        if let Some(idx) = live.doc.selected
+                                            && let Some(item) = live.doc.items.get_mut(idx)
+                                        {
+                                            match item {
+                                                Annotation::Pen { stroke, .. }
+                                                | Annotation::Line { stroke, .. }
+                                                | Annotation::Arrow { stroke, .. } => *stroke = w,
+                                                _ => {}
+                                            }
+                                            live.notify_style_changed();
+                                            *changed = true;
+                                        }
+                                    }
+                                }
+                            });
+                            if ui
+                                .add(egui::Slider::new(&mut live.stroke, 1.0..=24.0).suffix(" px"))
+                                .changed()
+                                && let Some(idx) = live.doc.selected
+                                && let Some(item) = live.doc.items.get_mut(idx)
+                            {
+                                match item {
+                                    Annotation::Pen { stroke, .. }
+                                    | Annotation::Line { stroke, .. }
+                                    | Annotation::Arrow { stroke, .. } => *stroke = live.stroke,
+                                    _ => {}
+                                }
+                                live.notify_style_changed();
+                                *changed = true;
+                            }
+                        }
+                    }
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Ctrl+Shift+D draw · Esc interact · Ctrl+Shift+X clear")
+                            .size(10.5)
+                            .color(MUTED),
+                    );
+                }
+                HudDrawer::None => {}
+            }
+        });
+    open_color_for_fill
+}
+
+fn recording_hud_layout(region: Option<SelectionRect>) -> ((f32, f32), bool) {
     let scale = platform::system_dpi_scale().max(1.0);
     let (px, py, pw, ph) = platform::primary_screen_rect();
+    let (vx, _vy, vw, _vh) = platform::virtual_screen_rect();
+    let p_left = px as f32 / scale;
+    let p_top = py as f32 / scale;
     let p_right = (px + pw as i32) as f32 / scale;
     let p_bottom = (py + ph as i32) as f32 / scale;
+    let v_left = vx as f32 / scale;
+    let v_right = (vx + vw as i32) as f32 / scale;
+
     let Some(r) = region else {
-        return ((p_right - 360.0).max(16.0), (py as f32 / scale) + 20.0);
+        return (((p_right - 360.0).max(16.0), p_top + 20.0), false);
     };
     let rx = r.x as f32 / scale;
     let ry = r.y as f32 / scale;
-    let rb = r.bottom() as f32 / scale;
-    let y = if rb + 62.0 <= p_bottom {
-        rb + 10.0
-    } else if ry - 60.0 >= (py as f32 / scale) {
-        ry - 58.0
+    let rr = r.right() as f32 / scale;
+    let (x, side_left) = if rr + 10.0 + SIDE_HUD_W <= v_right {
+        let pos_x = rr + 10.0;
+        let expand_left = pos_x + SIDE_HUD_W + 8.0 + HUD_DRAWER_W > v_right;
+        (pos_x, expand_left)
+    } else if rx - 10.0 - SIDE_HUD_W >= v_left {
+        (rx - 10.0 - SIDE_HUD_W, true)
     } else {
-        (ry + 10.0).max(8.0)
+        ((p_right - SIDE_HUD_W - 12.0).max(p_left + 8.0), true)
     };
-    let x = rx.clamp(8.0, (p_right - 350.0).max(8.0));
-    (x, y)
+    let y = ry.clamp(p_top + 8.0, (p_bottom - SIDE_HUD_H - 8.0).max(p_top + 8.0));
+    ((x, y), side_left)
 }
 
 fn pill_toggle(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {

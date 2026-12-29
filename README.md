@@ -1,123 +1,133 @@
-# Shutterpane
+<p align="center">
+  <img src="assets/shutterpane.svg" alt="Shutterpane icon" width="88">
+</p>
 
-[![CI](https://github.com/MarinoLinic/tools-shutterpane/actions/workflows/ci.yml/badge.svg)](https://github.com/MarinoLinic/tools-shutterpane/actions/workflows/ci.yml)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
+<h1 align="center">Shutterpane</h1>
 
-Fast Windows region screenshots, vector markup, pinned captures, and recoverable MP4 screen recording, paired with a scriptable `screen` CLI.
+<p align="center">
+  Fast Windows region screenshots, vector markup, live recording annotations, and recoverable MP4 capture.<br>
+  Includes a self-contained desktop app, resident Print Screen tray icon, and scriptable <code>screen</code> CLI.
+</p>
 
-Press **Print Screen** and drag a box. Choose **Copy** or **Save** for a screenshot. For video, choose **Record** or press **Ctrl+R**. The selected area stays at normal brightness while the rest of the desktop dims. You can still click outside the recording. The dimming and screenshot annotations stay out of the video.
+<p align="center">
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip">Portable ZIP</a>
+  · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
+  · <a href="docs/GUIDE.md">User Guide</a>
+  · <a href="AI_USAGE.md">CLI Docs</a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases">Releases</a>
+</p>
 
-Wait for the red dot, then use **Stop** on the floating bar. The hub returns after verification. In Session Captures, **Open** plays the MP4 and **Folder** opens its location. The **Open** button beside Recordings opens the current output folder. Set the frame rate, audio source and recording folder in the hub before capturing. Audio starts off by default.
+<p align="center">
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/actions/workflows/ci.yml"><img src="https://github.com/MarinoLinic/tools-shutterpane/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-blue.svg" alt="License: MITNC-1.0"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-26303d" alt="Windows 10/11 x64">
+</p>
 
-![Shutterpane capture overlay with markup tools and selection actions](docs/screenshots/shutterpane-overlay.png)
+![Shutterpane recording with live arrows, boxes, text, and capture-excluded side rail](docs/screenshots/shutterpane-live-recording.png)
 
-## What it does
+**[New in 0.2.0](CHANGELOG.md):** Draw arrows, shapes, highlights, numbered steps, and text directly onto Area and Full Screen recordings from a side rail that stays out of the video. Both the installer and portable ZIP bundle Python 3.12 and FFmpeg/FFprobe.
 
-- **Select and annotate** a region at full resolution. Resize it with eight handles. Draw freehand, add lines and arrows, number steps, or highlight with a straight stripe, box, or freehand stroke.
-- **Edit text and fills** by selecting a label, rectangle, or ellipse and changing its background color and opacity. Press **T** to add text. Choose Segoe UI, Segoe Bold, Georgia, or Consolas from the font menu. Shutterpane remembers the last font you used. Double-click a label with Select to edit it. Labels grow as you type. Drag the side handle to set a width or the corner to resize the text. Each line stays horizontally centered, and the whole block stays vertically centered.
-- **Choose colors** with the color dot. **Apply** sets the current color, **Add** also saves a swatch, and **Reset** restores the defaults. Text has five paired ink and background presets. It starts with near-white on dark slate.
-- **Redact sensitive pixels** with **B**. Cover the entire secret with **Noise** or **Solid**. Both replace the original screenshot pixels in the exported image. **Mosaic** is a visual effect and can reveal text. No screenshot markup protects live recordings.
-- **Copy, save, or pin** a screenshot. The first **Ctrl+S** asks for a folder. Later saves create timestamped PNGs there. To switch folders, use **Browse** next to Screenshots in the hub. Pinned images stay above other windows and zoom with the scroll wheel.
-- **Record an area, display, or window** at 15, 24, 30, or 60 fps. Choose microphone, system audio, both, or silence. Use **Recover** to salvage an interrupted capture.
-- **Automate captures** with `bin\screen.cmd`. The CLI also supports annotations, timed zooms, review bundles, and recovery.
+## Features
 
-## Views
-
-| Desktop hub | Recording controls |
+| | |
 | --- | --- |
-| ![Shutterpane desktop hub](docs/screenshots/shutterpane-hub.png) | ![Shutterpane active recording state](docs/screenshots/shutterpane-recording.png) |
+| [![Shutterpane capture overlay with markup tools and selection actions](docs/screenshots/shutterpane-overlay.png)](docs/screenshots/shutterpane-overlay.png) | [![Shutterpane live recording markup with excluded side rail](docs/screenshots/shutterpane-live-recording.png)](docs/screenshots/shutterpane-live-recording.png) |
+| **Screenshot markup.** Press **Print Screen**, drag a box, resize with eight handles, and annotate with arrows, freehand pen, shapes, highlights, numbered steps, and styled text labels. Export 1:1 lossless PNGs with `Ctrl+S` or copy with `Ctrl+C`. | **Live recording annotations.** Toggle Draw mode with **`Ctrl+Shift+D`** or click any tool on the side rail. Marks appear live in the MP4 while the rail, drawers, and draw border stay excluded from capture. Press **`Esc`** to pass clicks back to your apps. |
+| [![Shutterpane desktop hub](docs/screenshots/shutterpane-hub.png)](docs/screenshots/shutterpane-hub.png) | [![Shutterpane redaction tool](docs/screenshots/shutterpane-redact.png)](docs/screenshots/shutterpane-redact.png) |
+| **Recoverable MP4 recording.** Capture an area, primary display, or window at 15, 24, 30, or 60 fps. Audio defaults off, with opt-in microphone, system loopback, or both via WASAPI. Interrupted sessions salvage cleanly from retained `.screen-work` fragments. | **Redaction and pinned captures.** In screenshots, **Noise** and **Solid** replace covered source pixels (`Mosaic` is visual only). Press **`Ctrl+P`** to pin any selection above other windows and zoom with the scroll wheel. |
 
-The hub normally stays hidden during capture. The floating bar shows the timer and audio source. Shutterpane asks Windows to exclude the bar from the video.
+Saved screenshots and recordings also share `screen annotate` for crops, timed marks, and point-focused camera zoom:
 
-![Shutterpane floating recording pill](docs/screenshots/shutterpane-hud.png)
+| Before | With point-focused zoom |
+| --- | --- |
+| [![Full frame before annotations](docs/screenshots/annotation-before.png)](docs/screenshots/annotation-before.png) | [![Annotated frame during point-focused zoom](docs/screenshots/annotation-zoom.png)](docs/screenshots/annotation-zoom.png) |
 
-## Overlay shortcuts
+## Installation
+
+Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
+
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane` with optional desktop shortcut, startup tray resident, Print Screen key claim, and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip)** runs straight from any folder. Extract it and open `Shutterpane.exe` or run `bin\screen.cmd`.
+
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/SHA256SUMS.txt):
+
+```powershell
+Get-FileHash .\Shutterpane-Setup-0.2.0-x64.exe -Algorithm SHA256
+```
+
+If Windows opens Snipping Tool when you press **Print Screen**, check the Print Screen option in the installer or disable **Use the Print screen key to open screen capture** under **Windows Settings > Accessibility > Keyboard**.
+
+## Shortcuts
+
+### Screenshot overlay
 
 | Shortcut | Action |
 | --- | --- |
-| `Print Screen` | Trigger area screenshot overlay (when tray resident is running) |
-| `Shift+Print Screen` | Trigger overlay pre-selected to the primary monitor (when tray resident is running) |
-| `V` `P` `L` `A` `R` `O` `H` `T` `B` `N` | Switch tool (Select, Pen, Line, Arrow, Rect, Ellipse, Highlight, Text, Redact, Step) |
+| `Print Screen` / `Shift+Print Screen` | Area capture / primary monitor pre-selected (tray resident) |
+| `V` `P` `L` `A` `R` `O` `H` `T` `B` `N` | Select, Pen, Line, Arrow, Rect, Ellipse, Highlight, Text, Redact, Step |
 | `Shift` + drag | Snap Line/Arrow to 45 degrees; constrain Rect/Ellipse to 1:1 |
-| `Mouse Wheel` | Resize active text font size or stroke width |
-| `Ctrl+A` | Select the full screen |
-| `Ctrl+C` | Copy annotated selection to clipboard |
-| `Ctrl+S` / `Ctrl+Shift+S` | Save lossless PNG / Save As dialog |
-| `Ctrl+R` | Start recording the selected region |
-| `Ctrl+P` | Pin selection as an always-on-top floating window |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo annotation edit |
-| `Delete` / `Backspace` | Delete selected annotation |
-| `Esc` | Exit text input, clear selection, or cancel capture |
+| `Mouse Wheel` | Resize text font size or stroke width |
+| `Ctrl+A` / `Ctrl+C` | Select full screen / copy annotated selection |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save timestamped PNG / Save As dialog |
+| `Ctrl+R` / `Ctrl+P` | Record selected area / pin selection on screen |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo edit |
+| `Delete` / `Backspace` | Delete selected mark |
+| `Esc` | Commit text, close popover, clear selection, or cancel |
 
-## Install on Windows
+### Live recording side rail
 
-Prerequisites:
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+D` | Toggle Draw / Interact (pass-through) mode |
+| `V` `P` `L` `A` `R` `O` `H` `T` `N` | Pick live markup tool (while in Draw mode) |
+| `Enter` / `Ctrl+Enter` | New line / commit text label |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo live mark |
+| `Ctrl+Shift+X` | Clear all marks (undoable) |
+| `Esc` | Commit text, clear selection, or return to Interact mode |
 
-- **Rust 1.95+** (with a working Windows toolchain)
-- **Python 3.12** (no third-party Python packages required)
-- **FFmpeg** and **FFprobe** on `PATH`
+Window recording uses the compact horizontal Stop pill because `gdigrab` window capture reads only the target window surface rather than desktop overlays.
 
-Build and install the desktop app, shortcuts (`%LOCALAPPDATA%\Programs\Shutterpane\Shutterpane.exe`, Start Menu, Desktop, and Startup `--tray` icon), and launch the lightweight system tray listener:
+## Under the hood
 
-```powershell
-.\install-desktop.ps1
-```
+- **Shared vector renderer.** Screenshot export composites 1:1 RGBA crops directly with `resvg` and `tiny-skia`. Live recording renders the same vector primitives onto a transparent premultiplied BGRA Win32 layered window (`UpdateLayeredWindow`) captured directly by FFmpeg.
+- **Excluded capture chrome.** The recording side rail, color/style drawers, and active draw-mode border apply `WDA_EXCLUDEFROMCAPTURE` so controls stay out of the recorded MP4.
+- **Shared recording and recovery engine.** Both the Rust desktop app and `screen` CLI drive one Python pipeline (`screen_tools.py`, `recording_recovery.py`, `recording_audio.py`) over `record-bridge`. Recordings write fragmented MP4 segments and PCM WAVs and verify streams with FFprobe and a full decode before publication.
+- **Local-only privacy.** No telemetry, no network listeners, no cloud uploads. Preferences live in `%LOCALAPPDATA%\Shutterpane\settings.json`. Read [PRIVACY.md](PRIVACY.md) for details.
 
-If Windows opens Snipping Tool instead of letting Shutterpane claim `Print Screen`, pass `-ClaimPrintScreen` once (sets `PrintScreenKeyForSnippingEnabled = 0` under `HKCU\Control Panel\Keyboard`), or skip the tray resident with `-NoStartup -NoLaunchTray`. Uninstall later with:
-
-```powershell
-.\uninstall-desktop.ps1
-```
-
-Optionally add `bin\` to your user `PATH` so `screen` works from any terminal:
-
-```powershell
-.\Setup.cmd
-```
-
-Keep the checkout in place after installation. The installed app uses its Python recording engine. Run the installer again if you move the folder.
-
-Shutterpane starts in the notification area when you sign in to Windows. Look under **Show hidden icons** by the clock. Closing the hub leaves Print Screen active. If Explorer is still starting or another app temporarily holds the key, Shutterpane retries registration.
-
-Left-click the tray icon for area capture. Right-click for recording, the hub, or **Exit Shutterpane**. To restart after exiting, open the **Shutterpane** desktop shortcut. The default installation restores the tray listener when you open the hub. You can close the hub immediately.
-
-## CLI usage
+## CLI quick start
 
 ```powershell
 screen doctor --print-json
 screen windows --print-json
-screen capture
 screen screenshot --region 0 0 640 360 --output "C:\Captures\region.png" --print-json
 screen record --duration 10 --fps 30 --audio both --output "C:\Captures\demo.mp4" --print-json
 screen annotate "C:\Captures\screen.png" --spec "C:\Captures\notes.json" --output "C:\Captures\review.png" --print-json
 screen recover "C:\Captures\.screen-work\SESSION" -o "C:\Captures\recovered.mp4" --print-json
-screen review --manifest review-input.json --print-json
-screen chat-preview REVIEW_DIR -o preview.html --print-json
 ```
 
-Commands keep the caller's working directory and refuse to overwrite existing outputs. Odd video dimensions are padded by at most one pixel for H.264. Recordings retain working media under `.screen-work/<session>` beside the output. Shutterpane decodes the video and any requested audio before publishing the MP4. See [recovery](docs/RECORDING_RECOVERY.md), [annotations](ANNOTATIONS.md), [review bundles](HANDOFFS.md), and [CLI usage](AI_USAGE.md).
+Commands keep the caller's working directory and refuse to overwrite existing files. See [AI_USAGE.md](AI_USAGE.md), [ANNOTATIONS.md](ANNOTATIONS.md), [HANDOFFS.md](HANDOFFS.md), and [docs/RECORDING_RECOVERY.md](docs/RECORDING_RECOVERY.md).
 
-The CLI and desktop bridge use the verified recording metadata for saved results. If the destination check fails after publication, the warning includes the saved path. If the audio stop signal cannot be written, Shutterpane waits briefly, ends the owned helper if needed and reports the original error.
+## Build from source
 
-Saved screenshots and recordings share `screen annotate` for crop, text, arrows, highlights, shapes, symbols, and point-focused zoom:
-
-![Full frame before annotations](docs/screenshots/annotation-before.png)
-
-![Annotated frame during point-focused zoom](docs/screenshots/annotation-zoom.png)
-
-## Privacy and local execution
-
-All capture, annotation, clipboard export, audio mixing, and video encoding run locally. The tray process keeps the renderer ready and waits for a capture request. It opens no network listener and uploads nothing. Preferences (`settings.json`) stay in `%LOCALAPPDATA%\Shutterpane`.
-
-## Development
-
-See [verification](VERIFICATION.md) for the live Windows capture check and UI screenshots.
+Prerequisites: Rust 1.95+, Python 3.12, FFmpeg and FFprobe on `PATH` (optional when running packaged bundles).
 
 ```powershell
-cargo test --locked --lib
-python -X utf8 -m unittest discover -s tests -v
+git clone https://github.com/MarinoLinic/tools-shutterpane.git
+cd tools-shutterpane
+.\install-desktop.ps1
 ```
 
-## License
+| Task | Command |
+| --- | --- |
+| Rust lint and unit tests | `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --lib` |
+| Python tests | `py -3.12 -X utf8 -m unittest discover -s tests -v` |
+| Build portable ZIP (bundles Python + FFmpeg) | `.\tools\package-release.ps1` |
+| Compile per-user Inno Setup `.exe` | `.\tools\build-installer.ps1` |
+| Uninstall local checkout install | `.\uninstall-desktop.ps1` |
 
-[MITNC-1.0](LICENSE)
+See [VERIFICATION.md](VERIFICATION.md) for live Windows capture verification and reproducible UI review renders.
+
+## License and third-party notices
+
+Shutterpane source code and icon use the [MITNC-1.0](LICENSE) license. Release bundles also include Python 3.12.10 (`PSF-2.0`), FFmpeg 8.1 (`GPL-3.0-or-later`), and Rust dependency notices in `THIRD_PARTY_NOTICES.txt`.

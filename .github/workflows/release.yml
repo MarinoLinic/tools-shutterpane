@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Rust stable and clippy
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Ensure FFmpeg and Inno Setup are installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y
+          }
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y
+          }
+      - name: Run Rust checks and tests
+        shell: pwsh
+        run: |
+          cargo +stable clippy --locked --all-targets -- -D warnings
+          cargo +stable test --locked --lib
+      - name: Run Python tests
+        run: python -X utf8 -m unittest discover -s tests -v
+      - name: Package portable ZIP and build installer
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "" }
+          .\tools\package-release.ps1 -Version $ver
+          .\tools\build-installer.ps1 -Version $ver
+      - name: Test silent install and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Shutterpane-Setup-*-x64.exe | Select-Object -First 1
+          $installDir = Join-Path $env:RUNNER_TEMP 'shutterpane-install-test'
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=`"$installDir`"","/MERGETASKS=`"!startup,!desktopicon,!claimprtsc,!addpath`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent install failed with code $($p.ExitCode)" }
+          $doctor = & cmd.exe /c "`"$installDir\bin\screen.cmd`" doctor --print-json"
+          if ($LASTEXITCODE -ne 0) { throw "Installed screen doctor failed: $doctor" }
+          $uninst = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($uninst.ExitCode -ne 0) { throw "Silent uninstall failed with code $($uninst.ExitCode)" }
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $assets = Get-ChildItem dist -File | Where-Object { $_.Extension -in @('.exe', '.zip') -or $_.Name -in @('SHA256SUMS.txt', 'THIRD_PARTY_NOTICES.txt') } | ForEach-Object { $_.FullName }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "Shutterpane $tag" --generate-notes
+          }

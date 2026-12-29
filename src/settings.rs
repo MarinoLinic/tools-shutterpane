@@ -165,7 +165,14 @@ pub fn default_screenshots_dir() -> PathBuf {
 
 pub fn default_recordings_dir() -> PathBuf {
     if let Some(repo) = resolve_repo_root() {
-        return repo.join("recordings");
+        let is_dev_checkout = repo.join(".git").exists()
+            || env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|d| d.join("repo_path.txt").is_file()))
+                .unwrap_or(false);
+        if is_dev_checkout {
+            return repo.join("recordings");
+        }
     }
     if let Some(home) = home_dir() {
         let videos = home.join("Videos");
@@ -186,6 +193,13 @@ pub fn resolve_repo_root() -> Option<PathBuf> {
     }
     if let Ok(exe) = env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
+            let bundled = exe_dir.join("engine");
+            if bundled.join("screen_tools.py").is_file() {
+                return Some(bundled);
+            }
+            if exe_dir.join("screen_tools.py").is_file() {
+                return Some(exe_dir.to_path_buf());
+            }
             let pointer = exe_dir.join("repo_path.txt");
             if let Ok(contents) = fs::read_to_string(&pointer) {
                 let candidate = PathBuf::from(contents.trim());

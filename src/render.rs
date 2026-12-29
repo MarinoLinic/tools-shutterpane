@@ -616,6 +616,138 @@ pub fn save_image(image: &RgbaImage, path: &Path) -> Result<()> {
     writer.flush().with_context(|| format!("finish {}", path.display()))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct LiveTextCaretView {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub caret_top: [f32; 2],
+    pub caret_bottom: [f32; 2],
+}
+
+/// Renders live recording annotations onto a transparent premultiplied BGRA
+/// buffer suitable for Win32 `UpdateLayeredWindow` (`ULW_ALPHA`, `AC_SRC_ALPHA`).
+/// `Annotation::Blur` is intentionally skipped because live overlays cannot
+/// cryptographically redact video pixels.
+pub fn render_live_layer_bgra(
+    region: SelectionRect,
+    annotations: &[Annotation],
+    fonts: &FontCache,
+) -> Option<Vec<u8>> {
+    if region.width == 0 || region.height == 0 {
+        return None;
+    }
+    let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
+    let ox = region.x as f32;
+    let oy = region.y as f32;
+    {
+        let mut pm = pixmap.as_mut();
+        for item in annotations {
+            if matches!(item, Annotation::Blur { .. }) {
+                continue;
+            }
+            render_annotation(&mut pm, item, ox, oy, fonts);
+        }
+    }
+    let mut bgra = pixmap.take();
+    for px in bgra.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    Some(bgra)
+}
+
+/// Renders the capture-excluded input catcher chrome (alpha=1 hit-test film,
+/// active draw border, selection handles, and text draft caret) into a
+/// premultiplied BGRA buffer for `UpdateLayeredWindow`.
+pub fn render_live_chrome_bgra(
+    region: SelectionRect,
+    draw_active: bool,
+    selected: Option<&Annotation>,
+    text_caret: Option<&LiveTextCaretView>,
+) -> Option<Vec<u8>> {
+    if region.width == 0 || region.height == 0 {
+        return None;
+    }
+    let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
+    // Alpha = 1/255 keeps the entire region hit-testable in Win32 layered windows
+    // while staying visually invisible. The window itself uses WDA_EXCLUDEFROMCAPTURE.
+    for px in pixmap.data_mut().as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[0, 0, 0, 1]);
+    }
+    let ox = region.x as f32;
+    let oy = region.y as f32;
+    let mint = [97, 226, 198, 230];
+    let white = [242, 245, 249, 255];
+    {
+        let mut pm = pixmap.as_mut();
+        if draw_active
+            && let Some(rect) = tiny_skia::Rect::from_xywh(
+                1.0,
+                1.0,
+                (region.width as f32 - 2.0).max(1.0),
+                (region.height as f32 - 2.0).max(1.0),
+            )
+        {
+            stroke_path(&mut pm, &tiny_skia::PathBuilder::from_rect(rect), mint, 2.0);
+        }
+        if let Some(item) = selected {
+            let (bmin, bmax) = item.bounding_box();
+            let left = bmin[0] - ox;
+            let top = bmin[1] - oy;
+            let w = (bmax[0] - bmin[0]).max(1.0);
+            let h = (bmax[1] - bmin[1]).max(1.0);
+            if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
+                stroke_path(&mut pm, &rounded_rect_path(rect, 4.0), mint, 1.5);
+            }
+            match item {
+                Annotation::Line { start, end, .. } | Annotation::Arrow { start, end, .. } => {
+                    for ep in [*start, *end] {
+                        let cx = ep[0] - ox;
+                        let cy = ep[1] - oy;
+                        if let Some(c) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.5) {
+                            fill_path(&mut pm, &c, mint);
+                            stroke_path(&mut pm, &c, white, 1.2);
+                        }
+                    }
+                }
+                Annotation::Text { .. } => {
+                    let rx = bmax[0] - ox;
+                    let ry = bmax[1] - oy;
+                    if let Some(corner) = tiny_skia::Rect::from_xywh(rx - 4.5, ry - 4.5, 9.0, 9.0) {
+                        fill_path(&mut pm, &tiny_skia::PathBuilder::from_rect(corner), mint);
+                    }
+                    let mid_y = (bmin[1] + bmax[1]) * 0.5 - oy;
+                    if let Some(edge) = tiny_skia::Rect::from_xywh(rx - 3.5, mid_y - 6.0, 7.0, 12.0) {
+                        let path = tiny_skia::PathBuilder::from_rect(edge);
+                        fill_path(&mut pm, &path, white);
+                        stroke_path(&mut pm, &path, mint, 1.0);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(caret) = text_caret {
+            let left = caret.min[0] - ox;
+            let top = caret.min[1] - oy;
+            let w = (caret.max[0] - caret.min[0]).max(1.0);
+            let h = (caret.max[1] - caret.min[1]).max(1.0);
+            if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
+                stroke_path(&mut pm, &rounded_rect_path(rect, 6.0), mint, 1.5);
+            }
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to(caret.caret_top[0] - ox, caret.caret_top[1] - oy);
+            pb.line_to(caret.caret_bottom[0] - ox, caret.caret_bottom[1] - oy);
+            if let Some(path) = pb.finish() {
+                stroke_path(&mut pm, &path, white, 2.0);
+            }
+        }
+    }
+    let mut bgra = pixmap.take();
+    for px in bgra.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    Some(bgra)
+}
+
 pub fn copy_image_to_clipboard(image: &RgbaImage) -> Result<()> {
     let mut clipboard = arboard::Clipboard::new().context("Open system clipboard")?;
     let data = arboard::ImageData {
@@ -806,5 +938,105 @@ mod tests {
         let original = desktop.pixels.get_pixel(100, 100);
         assert_ne!(blended, original);
         assert!(blended[0] < 240, "Highlight should stay translucent over dark background");
+    }
+
+    #[test]
+    fn live_layer_renders_premultiplied_bgra_with_region_offset_and_skips_blur() {
+        let fonts = FontCache::load();
+        let region = SelectionRect {
+            x: 100,
+            y: 80,
+            width: 220,
+            height: 140,
+        };
+        let marks = vec![
+            Annotation::Blur {
+                min: [108.0, 88.0],
+                max: [148.0, 118.0],
+                block_size: 8,
+                style: MaskStyle::Solid,
+                seed: 7,
+            },
+            Annotation::Rect {
+                min: [110.0, 120.0],
+                max: [150.0, 150.0],
+                color: [255, 0, 0, 255],
+                stroke: 4.0,
+                fill: Some([255, 0, 0, 255]),
+            },
+            Annotation::Ellipse {
+                min: [160.0, 120.0],
+                max: [200.0, 150.0],
+                color: [0, 0, 255, 255],
+                stroke: 4.0,
+                fill: Some([0, 0, 255, 255]),
+            },
+            Annotation::Pen {
+                points: vec![[112.0, 165.0], [140.0, 175.0]],
+                color: [48, 209, 88, 255],
+                stroke: 4.0,
+            },
+            Annotation::Highlighter {
+                style: crate::annotations::HighlightStyle::Line,
+                points: vec![[110.0, 195.0], [190.0, 195.0]],
+                color: [255, 214, 10, 128],
+                stroke: 6.0,
+            },
+            Annotation::Arrow {
+                start: [210.0, 100.0],
+                end: [290.0, 100.0],
+                color: [97, 226, 198, 255],
+                stroke: 4.0,
+            },
+            Annotation::Step {
+                center: [280.0, 170.0],
+                number: 1,
+                color: [255, 59, 48, 255],
+                radius: 14.0,
+            },
+            Annotation::Text {
+                font: TextFont::default(),
+                pos: [210.0, 125.0],
+                max_width: 90.0,
+                fixed_width: false,
+                content: "Live".into(),
+                color: [255, 255, 255, 255],
+                font_size: 16.0,
+                bg_color: Some([20, 30, 50, 240]),
+            },
+        ];
+
+        let bgra = render_live_layer_bgra(region, &marks, &fonts).expect("bgra layer");
+        assert_eq!(bgra.len(), (region.width * region.height * 4) as usize);
+        let px = |x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * region.width + x) * 4) as usize;
+            [bgra[idx], bgra[idx + 1], bgra[idx + 2], bgra[idx + 3]]
+        };
+
+        // Untouched corner stays fully transparent.
+        assert_eq!(px(0, 0)[3], 0);
+        // Blur mark at local (8..48, 8..38) must be skipped completely.
+        assert_eq!(px(24, 20)[3], 0);
+        // Pure red rect at local (10..50, 40..70) must be BGRA = [0, 0, 255, 255].
+        let red_px = px(30, 55);
+        assert_eq!(red_px, [0, 0, 255, 255]);
+        // Pure blue ellipse at local (60..100, 40..70) must be BGRA = [255, 0, 0, 255].
+        let blue_px = px(80, 55);
+        assert_eq!(blue_px, [255, 0, 0, 255]);
+        // Arrow, pen, highlighter, step, and text all painted non-zero alpha at translated coordinates.
+        assert!(px(140, 20)[3] > 0, "arrow missing");
+        assert!(px(26, 90)[3] > 0, "pen missing");
+        assert!(px(40, 115)[3] > 0 && px(40, 115)[3] < 255, "highlighter should stay translucent");
+        assert!(px(180, 90)[3] > 0, "step missing");
+        assert!(px(120, 52)[3] > 0, "text missing");
+
+        // Chrome buffer fills untouched pixels with alpha=1 for Win32 hit-testing.
+        let chrome = render_live_chrome_bgra(region, true, Some(&marks[5]), None).expect("chrome");
+        let cpx = |x: u32, y: u32| -> [u8; 4] {
+            let idx = ((y * region.width + x) * 4) as usize;
+            [chrome[idx], chrome[idx + 1], chrome[idx + 2], chrome[idx + 3]]
+        };
+        assert_eq!(cpx(40, 40), [0, 0, 0, 1]);
+        assert!(cpx(1, 1)[3] > 100, "draw border missing");
     }
 }

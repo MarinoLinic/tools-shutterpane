@@ -22,4 +22,13 @@ Launch the Startup shortcut and confirm that the tray icon appears with no hub. 
 4. Repeat from the desktop shortcut using Select Area & Record. Inspect the first, middle and last frames for motion, correct framing, and any visible hub or controls. Check the whole file with `ffmpeg -v error -xerror -i clip.mp4 -f null -`.
 5. Restore the original folders and audio settings. Check that Escape dismisses the overlay and no test encoder remains running.
 
-For reproducible UI screenshots, run `Shutterpane.exe --render-review hub hub.png`. The other views are `overlay`, `text`, `palette`, `highlight`, `redact`, `recording` and `hud`. These use sample content. Only the live check exercises the recording pipeline.
+For reproducible UI screenshots, run `Shutterpane.exe --render-review hub hub.png`. The other views are `overlay`, `live-recording`, `text`, `palette`, `highlight`, `redact`, `recording` and `hud`. These use sample content. Only the live check exercises the recording pipeline.
+
+## Live recording annotations check
+
+1. Start an Area recording over a visible test region with audio set to Off.
+2. Confirm the vertical Side HUD rail appears beside the region in **Interact** mode (clicks pass through to apps underneath).
+3. Press `Ctrl+Shift+D` (or click **Arrow** on the side rail). Draw an arrow, a rectangle, and add a typed text label (`T`).
+4. Press `Esc` once to commit text and again to return to Interact mode; confirm marks remain visible on screen while clicks pass through.
+5. Click **Stop** and decode a mid-recording frame from the saved MP4. Confirm the arrow, rectangle, and text appear inside the video frame, while the Side HUD rail and mint draw-mode border do not.
+6. Confirm zero `Shutterpane Live Marks`, `Shutterpane Live Draw`, `Shutterpane HUD`, or `ffmpeg` processes/windows remain after stopping.

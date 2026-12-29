@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1217">
+  <title>Shutterpane - Windows Screenshots, Live Recording Markup &amp; MP4 Capture</title>
+  <meta name="description" content="Fast Windows region screenshots, vector markup, live recording annotations, and crash-recoverable MP4 capture. Self-contained installer and portable ZIP with built-in Python and FFmpeg.">
+  <link rel="icon" type="image/svg+xml" href="assets/shutterpane.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#features">Skip to features</a>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#home" aria-label="Shutterpane home">
+        <img src="assets/shutterpane.svg" alt="" width="34" height="34">
+        <span>Shutterpane</span>
+      </a>
+      <nav class="nav" id="menu" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#live-markup">Live Markup</a>
+        <a href="#download">Download</a>
+        <a href="#cli">CLI</a>
+        <a href="#faq">FAQ</a>
+        <a class="nav-gh" href="https://github.com/MarinoLinic/tools-shutterpane" target="_blank" rel="noopener noreferrer">
+          GitHub
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+        </a>
+      </nav>
+      <button type="button" class="menu-toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="menu">
+        <svg class="ic-open" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <svg class="ic-close" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero shell" id="home">
+      <div class="hero-copy">
+        <p class="hero-eyebrow">Windows 10 / 11 x64 &middot; v0.2.0 &middot; MITNC-1.0</p>
+        <h1>Capture a region.<br>Mark it up live.</h1>
+        <p class="hero-sub">Fast Windows screenshots, vector markup, live recording annotations, and recoverable MP4 capture. No Python or FFmpeg setup required.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 19h14"/></svg>
+            <span>Download Installer (.exe)</span>
+          </a>
+          <a class="btn btn-secondary" href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip">
+            <span>Portable ZIP</span>
+          </a>
+        </div>
+        <p class="hero-meta">Self-contained bundle &middot; Audio off by default &middot; Zero telemetry &middot; <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/tag/v0.2.0">Release notes</a></p>
+      </div>
+
+      <div class="stage" aria-label="Shutterpane interactive preview">
+        <div class="stage-bar" role="tablist" aria-label="Preview view">
+          <button type="button" class="stage-tab is-active" role="tab" aria-selected="true" data-stage="live">Live Recording Markup</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="overlay">Screenshot Overlay</button>
+          <button type="button" class="stage-tab" role="tab" aria-selected="false" data-stage="hub">Desktop Hub</button>
+          <button type="button" class="stage-tab stage-tab-play" role="tab" aria-selected="false" data-stage="playground">Try Interactive Markup</button>
+        </div>
+
+        <div class="stage-viewport">
+          <figure class="stage-panel is-active" data-panel="live">
+            <img src="assets/screenshots/shutterpane-live-recording.png" alt="Shutterpane recording a region with live arrows, boxes, text, and a capture-excluded side HUD rail" width="1240" height="740">
+            <figcaption>Area and Full Screen recordings launch a capture-excluded side rail. Marks render directly into the MP4 while controls stay out of the video.</figcaption>
+          </figure>
+
+          <figure class="stage-panel" data-panel="overlay">
+            <img src="assets/screenshots/shutterpane-overlay.png" alt="Shutterpane screenshot capture overlay with markup rail, font presets, and action buttons" width="1240" height="740">
+            <figcaption>Press Print Screen, drag a region, annotate with crisp vector tools, and copy, save, pin, or record the exact selection.</figcaption>
+          </figure>
+
+          <figure class="stage-panel" data-panel="hub">
+            <img src="assets/screenshots/shutterpane-hub.png" alt="Shutterpane desktop hub showing capture buttons, recording settings, output folders, and session captures" width="670" height="648" class="img-contain">
+            <figcaption>Configure frame rate (15, 24, 30, or 60 fps), optional WASAPI audio, save folders, and interrupted recording recovery from one compact window.</figcaption>
+          </figure>
+
+          <div class="stage-panel playground-panel" data-panel="playground">
+            <div class="pg-wrap">
+              <div class="pg-canvas-box">
+                <canvas id="pg-canvas" width="960" height="540" aria-label="Interactive markup canvas. Drag to draw arrows, rectangles, highlights, or click to add numbered steps."></canvas>
+                <div class="pg-badge" id="pg-status">Arrow tool &middot; Drag on the canvas to draw</div>
+              </div>
+              <aside class="pg-rail" aria-label="Markup tools">
+                <div class="pg-rec-dot" title="Simulated live recording"></div>
+                <span class="pg-timer">00:14</span>
+                <div class="pg-sep"></div>
+                <button type="button" class="pg-tool is-active" data-tool="arrow" title="Arrow">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19 19 5"/><path d="M11 5h8v8"/></svg>
+                </button>
+                <button type="button" class="pg-tool" data-tool="rect" title="Rectangle">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+                </button>
+                <button type="button" class="pg-tool" data-tool="pen" title="Pen">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17c3-9 5 4 8-5s4 6 8-6"/></svg>
+                </button>
+                <button type="button" class="pg-tool" data-tool="highlight" title="Highlight">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M5 16 17 6" opacity="0.55"/><path d="M4 20h16" stroke-width="1.8"/></svg>
+                </button>
+                <button type="button" class="pg-tool" data-tool="step" title="Numbered step">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-size="11" font-family="ui-monospace,monospace" font-weight="700">1</text></svg>
+                </button>
+                <div class="pg-sep"></div>
+                <button type="button" class="pg-swatch is-active" data-color="#61e2c6" style="background:#61e2c6" aria-label="Mint ink"></button>
+                <button type="button" class="pg-swatch" data-color="#ff3b30" style="background:#ff3b30" aria-label="Crimson ink"></button>
+                <button type="button" class="pg-swatch" data-color="#ffde3a" style="background:#ffde3a" aria-label="Yellow ink"></button>
+                <div class="pg-sep"></div>
+                <button type="button" class="pg-action" id="pg-undo" title="Undo">Undo</button>
+                <button type="button" class="pg-action" id="pg-clear" title="Clear all">Clear</button>
+              </aside>
+            </div>
+            <p class="pg-note">Browser demo mirroring Shutterpane's side rail. Drag to draw arrows, boxes, freehand strokes, highlights, or click to place step markers.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="features" aria-labelledby="features-title">
+      <div class="section-head">
+        <h2 id="features-title">Inside Shutterpane</h2>
+        <p>One lightweight Rust desktop app paired with a crash-recoverable recording pipeline.</p>
+      </div>
+
+      <div class="feature-grid">
+        <div class="feature-list" role="tablist" aria-label="Shutterpane features" aria-orientation="vertical">
+          <button type="button" class="feature-tab is-active" role="tab" aria-selected="true" data-feature="capture">
+            <span class="feature-title">Region capture &amp; vector markup</span>
+            <span class="feature-desc">Press Print Screen, resize with eight handles, and annotate with arrows, shapes, highlights, steps, and centered labels.</span>
+          </button>
+          <button type="button" class="feature-tab" role="tab" aria-selected="false" data-feature="live">
+            <span class="feature-title">Draw live while recording</span>
+            <span class="feature-desc">Toggle Draw mode with Ctrl+Shift+D to add arrows, boxes, and typed callouts onto live MP4 recordings from the side rail.</span>
+          </button>
+          <button type="button" class="feature-tab" role="tab" aria-selected="false" data-feature="record">
+            <span class="feature-title">Crash-safe MP4 &amp; WASAPI audio</span>
+            <span class="feature-desc">Write fragmented MP4 segments at 15, 24, 30, or 60 fps. Audio defaults off; opt into mic, system loopback, or both.</span>
+          </button>
+          <button type="button" class="feature-tab" role="tab" aria-selected="false" data-feature="redact">
+            <span class="feature-title">Pixel redaction &amp; pinned captures</span>
+            <span class="feature-desc">Replace secrets in screenshots using Noise or Solid masks. Press Ctrl+P to pin any capture on top and scroll to zoom.</span>
+          </button>
+          <button type="button" class="feature-tab" role="tab" aria-selected="false" data-feature="cli">
+            <span class="feature-title">Scriptable screen CLI &amp; zoom</span>
+            <span class="feature-desc">Automate captures, JSON-driven post-annotations, timed camera zooms, and interrupted session recovery with bin\screen.cmd.</span>
+          </button>
+        </div>
+
+        <div class="feature-showcase">
+          <div class="showcase-card is-active" data-showcase="capture">
+            <img src="assets/screenshots/shutterpane-overlay.png" alt="Shutterpane region capture overlay with tools">
+            <div class="showcase-caption">
+              <strong>Lossless 1:1 RGBA export</strong>
+              <span>Composited directly through resvg and tiny-skia, with Segoe UI, Segoe Bold, Georgia, and Consolas font options.</span>
+            </div>
+          </div>
+          <div class="showcase-card" data-showcase="live">
+            <img src="assets/screenshots/shutterpane-live-recording.png" alt="Shutterpane live recording overlay with excluded side rail">
+            <div class="showcase-caption">
+              <strong>Marks recorded, controls excluded</strong>
+              <span>Side rail, color/style drawers, and active draw border stay hidden from FFmpeg via WDA_EXCLUDEFROMCAPTURE.</span>
+            </div>
+          </div>
+          <div class="showcase-card" data-showcase="record">
+            <img src="assets/screenshots/shutterpane-recording.png" alt="Shutterpane hub showing active recording progress">
+            <div class="showcase-caption">
+              <strong>Verified before publication</strong>
+              <span>Every recording is checked with FFprobe and a full decode. Interrupted sessions recover from .screen-work fragments.</span>
+            </div>
+          </div>
+          <div class="showcase-card" data-showcase="redact">
+            <img src="assets/screenshots/shutterpane-redact.png" alt="Shutterpane screenshot redaction controls">
+            <div class="showcase-caption">
+              <strong>Deterministic pixel replacement</strong>
+              <span>Noise and Solid replace covered screenshot pixels before export, even underneath overlapping Mosaic marks.</span>
+            </div>
+          </div>
+          <div class="showcase-card" data-showcase="cli">
+            <img src="assets/screenshots/annotation-zoom.png" alt="Annotated frame rendered with point-focused zoom using the screen CLI">
+            <div class="showcase-caption">
+              <strong>Post-capture crop, marks, and zoom</strong>
+              <span>Apply static image zooms or up to eight nonoverlapping timed video zoom windows from one JSON spec.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="live-markup" aria-labelledby="live-title">
+      <div class="section-head">
+        <h2 id="live-title">How live recording markup works</h2>
+        <p>Start in Interact mode so your desktop behaves normally. Draw only when you want to point something out.</p>
+      </div>
+      <div class="steps-row">
+        <article class="step-card">
+          <span class="step-num">1</span>
+          <h3>Select area</h3>
+          <p>Choose Area or Full Screen recording from the hub, tray icon, or press <kbd>Ctrl+R</kbd> in the screenshot overlay. The side rail docks outside your frame.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">2</span>
+          <h3>Draw from the side rail</h3>
+          <p>Click any tool or press <kbd>Ctrl+Shift+D</kbd>. Draw arrows, rectangles, highlights, numbered steps, or click <kbd>T</kbd> to type a callout live on top of your video.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">3</span>
+          <h3>Interact or Stop</h3>
+          <p>Press <kbd>Esc</kbd> to pass clicks back to your apps while marks stay visible. Toggle the eye icon to hide marks, press <kbd>Ctrl+Shift+X</kbd> to clear, or click Stop to verify and save.</p>
+        </article>
+      </div>
+      <div class="hud-callout">
+        <img src="assets/screenshots/shutterpane-hud.png" alt="Shutterpane vertical side recording HUD rail" width="56" height="576">
+        <div class="hud-callout-copy">
+          <h3>Always out of the recorded frame</h3>
+          <p>The side rail sits right beside your capture region, or pins to the screen edge in Full Screen mode. When you open Color or Style options, the drawer expands away from the frame without covering your work. Windows excludes the entire HUD window and the mint draw-mode border from FFmpeg capture.</p>
+          <ul class="shortcut-pills">
+            <li><kbd>Ctrl+Shift+D</kbd> Draw / Interact</li>
+            <li><kbd>Esc</kbd> Return to apps</li>
+            <li><kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> Undo / Redo</li>
+            <li><kbd>Ctrl+Shift+X</kbd> Clear all</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="download" aria-labelledby="download-title">
+      <div class="section-head">
+        <h2 id="download-title">Download Shutterpane 0.2.0</h2>
+        <p>Both Windows x64 builds include Python 3.12.10 embeddable, FFmpeg 8.1, FFprobe, and the <code>screen</code> CLI.</p>
+      </div>
+      <div class="download-grid">
+        <article class="dl-card dl-card-featured">
+          <div class="dl-badge">Recommended</div>
+          <h3>Windows Installer (.exe)</h3>
+          <p>Per-user setup under <code>%LOCALAPPDATA%\Programs\Shutterpane</code>. Optional startup tray icon, desktop shortcut, Print Screen key claim, and user PATH entry for <code>screen</code>.</p>
+          <a class="btn btn-primary btn-block" href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe">Download Shutterpane-Setup-0.2.0-x64.exe</a>
+          <p class="dl-footnote">Windows 10 (2004+) / Windows 11 &middot; No admin required</p>
+        </article>
+        <article class="dl-card">
+          <div class="dl-badge dl-badge-muted">No install</div>
+          <h3>Portable Archive (.zip)</h3>
+          <p>Extract to any folder and run <code>Shutterpane.exe</code> or <code>bin\screen.cmd</code>. Keeps settings in <code>%LOCALAPPDATA%\Shutterpane</code> and saves recordings to <code>Videos\Shutterpane</code>.</p>
+          <a class="btn btn-secondary btn-block" href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip">Download Shutterpane-0.2.0-windows-x64.zip</a>
+          <p class="dl-footnote">Self-contained &middot; Includes notices and user guide</p>
+        </article>
+      </div>
+      <div class="verify-box">
+        <div>
+          <strong>Verify your download</strong>
+          <p>GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Compare the SHA-256 hash against <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/SHA256SUMS.txt">SHA256SUMS.txt</a>.</p>
+        </div>
+        <div class="code-copy-wrap">
+          <pre><code id="hash-cmd">Get-FileHash .\Shutterpane-Setup-0.2.0-x64.exe -Algorithm SHA256</code></pre>
+          <button type="button" class="copy-btn" data-copy="hash-cmd">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="section shell" id="cli" aria-labelledby="cli-title">
+      <div class="section-head">
+        <h2 id="cli-title">Scriptable CLI</h2>
+        <p>Automate captures, JSON-driven annotations, point-focused zooms, and recording recovery from any terminal.</p>
+      </div>
+      <div class="cli-card">
+        <div class="code-copy-wrap">
+          <pre><code id="cli-snippet">screen doctor --print-json
+screen windows --print-json
+screen screenshot --region 0 0 640 360 --output "C:\Captures\region.png" --print-json
+screen record --duration 10 --fps 30 --audio none --output "C:\Captures\demo.mp4" --print-json
+screen annotate "C:\Captures\screen.png" --spec "C:\Captures\notes.json" --output "C:\Captures\review.png" --print-json
+screen recover "C:\Captures\.screen-work\SESSION" -o "C:\Captures\recovered.mp4" --print-json</code></pre>
+          <button type="button" class="copy-btn" data-copy="cli-snippet">Copy</button>
+        </div>
+        <p class="cli-note">All automated commands keep your working directory, emit structured JSON with <code>--print-json</code>, and refuse to overwrite existing files.</p>
+      </div>
+    </section>
+
+    <section class="section shell" id="architecture" aria-labelledby="arch-title">
+      <div class="section-head">
+        <h2 id="arch-title">Built for reliability and local privacy</h2>
+      </div>
+      <div class="arch-grid">
+        <article class="arch-card">
+          <h3>Native Rust UI</h3>
+          <p>Built with eframe/egui, fontdb, and skrifa. Exports lossless 1:1 RGBA crops directly through resvg and tiny-skia.</p>
+        </article>
+        <article class="arch-card">
+          <h3>Dual-layer live drawing</h3>
+          <p>A click-through layered marks window feeds FFmpeg directly while a separate capture-excluded window handles mouse input and tool chrome.</p>
+        </article>
+        <article class="arch-card">
+          <h3>Recoverable MP4 segments</h3>
+          <p>Fragmented MP4 segments and PCM WAVs flush continuously into <code>.screen-work</code>. Crashed recordings can be salvaged into a new verified MP4.</p>
+        </article>
+        <article class="arch-card">
+          <h3>Local-only execution</h3>
+          <p>No telemetry, no network listeners, and no automatic uploads. Audio capture stays off until you turn it on.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section shell" id="faq" aria-labelledby="faq-title">
+      <div class="section-head">
+        <h2 id="faq-title">FAQ</h2>
+      </div>
+      <div class="faq-list">
+        <details>
+          <summary>Why does Windows SmartScreen warn about an unknown publisher?</summary>
+          <p>The GitHub binaries are not code-signed. You can verify the SHA-256 checksum against <code>SHA256SUMS.txt</code> on the release page or compile directly from source with Rust 1.95+.</p>
+        </details>
+        <details>
+          <summary>What if Print Screen still opens Windows Snipping Tool?</summary>
+          <p>Turn off <strong>Use the Print screen key to open screen capture</strong> under Windows Settings &gt; Accessibility &gt; Keyboard, or select the Print Screen option inside the Shutterpane installer.</p>
+        </details>
+        <details>
+          <summary>Do I need to install Python or FFmpeg separately?</summary>
+          <p>No. Both the Windows installer and the portable ZIP bundle Python 3.12.10 embeddable, FFmpeg 8.1, and FFprobe inside the app folder.</p>
+        </details>
+        <details>
+          <summary>Can I draw live while recording a specific Window?</summary>
+          <p>Live annotations require Area or Full Screen recording because FFmpeg's <code>gdigrab</code> window capture reads only the target window's surface rather than desktop overlays. Window recording displays the compact Stop pill.</p>
+        </details>
+        <details>
+          <summary>Do live recording annotations redact passwords or secrets?</summary>
+          <p>No. Live overlays sit visually above the desktop and do not cryptographically erase video pixels. Screenshot <strong>Noise</strong> and <strong>Solid</strong> masks replace covered pixels in exported images.</p>
+        </details>
+        <details>
+          <summary>Where are settings and recordings stored?</summary>
+          <p>Preferences stay in <code>%LOCALAPPDATA%\Shutterpane\settings.json</code>. Installed and portable builds save recordings to <code>Videos\Shutterpane</code> by default unless you pick another folder in the hub.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <div class="footer-brand">
+        <img src="assets/shutterpane.svg" alt="" width="24" height="24">
+        <span>Shutterpane &middot; MITNC-1.0</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/MarinoLinic/tools-shutterpane">Repository</a>
+        <a href="https://github.com/MarinoLinic/tools-shutterpane/releases">Releases</a>
+        <a href="https://github.com/MarinoLinic/tools-shutterpane/blob/main/docs/GUIDE.md">User Guide</a>
+        <a href="https://github.com/MarinoLinic/tools-shutterpane/blob/main/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/MarinoLinic/tools-shutterpane/blob/main/LICENSE">License</a>
+        <a href="https://github.com/MarinoLinic/tools-shutterpane/issues">Issues</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

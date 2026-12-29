@@ -16,7 +16,7 @@ use egui::{
 use image::RgbaImage;
 
 const ACCENT: Color32 = Color32::from_rgb(97, 226, 198);
-const TEXT_THEMES: &[(&str, [u8; 4], [u8; 4])] = &[
+pub(crate) const TEXT_THEMES: &[(&str, [u8; 4], [u8; 4])] = &[
     ("Midnight", TEXT_INK, TEXT_BG),
     ("Paper", [21, 28, 41, 255], [252, 251, 247, 248]),
     ("Mint", [5, 49, 42, 255], [158, 247, 214, 248]),
@@ -95,7 +95,7 @@ enum DragAction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActivePopover {
+pub(crate) enum ActivePopover {
     None,
     Color,
     Fill,
@@ -103,7 +103,7 @@ enum ActivePopover {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StyleTarget {
+pub(crate) enum StyleTarget {
     None,
     Text,
     Shape,
@@ -148,7 +148,7 @@ pub struct OverlayState {
     last_style_w: f32,
 }
 
-fn toolbar_frame() -> Frame {
+pub(crate) fn toolbar_frame() -> Frame {
     Frame::new()
         .fill(Color32::from_rgba_unmultiplied(25, 30, 38, 244))
         .stroke(Stroke::new(1.0, Color32::from_rgb(61, 71, 84)))
@@ -2638,14 +2638,14 @@ impl OverlayState {
 
 // Keep hue even when dragging through white or black. Interpolate in sRGB
 // so the color under the handle matches the exported annotation.
-struct PickerColor {
+pub(crate) struct PickerColor {
     hue: f32,
     saturation: f32,
     value: f32,
 }
 
 impl PickerColor {
-    fn new([r, g, b, _]: [u8; 4]) -> Self {
+    pub(crate) fn new([r, g, b, _]: [u8; 4]) -> Self {
         let (hue, saturation, value) = egui::ecolor::hsv_from_rgb([r, g, b].map(|v| v as f32 / 255.0));
         Self { hue, saturation, value }
     }
@@ -2655,11 +2655,11 @@ impl PickerColor {
         Color32::from_rgb(r, g, b)
     }
 
-    fn color(&self) -> Color32 {
+    pub(crate) fn color(&self) -> Color32 {
         Self::rgb(self.hue, self.saturation, self.value)
     }
 
-    fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         let width = ui.available_width() - 10.0;
         for hue_bar in [false, true] {
             let (area, response) = ui.allocate_exact_size(
@@ -2701,7 +2701,7 @@ impl PickerColor {
     }
 }
 
-fn mini_swatch(ui: &mut egui::Ui, rgba: [u8; 4], selected: bool, tooltip: &str) -> bool {
+pub(crate) fn mini_swatch(ui: &mut egui::Ui, rgba: [u8; 4], selected: bool, tooltip: &str) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 28.0), Sense::click());
     let c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
     ui.painter().circle_filled(r.center(), 9.0, c);
@@ -2720,11 +2720,11 @@ fn mini_swatch(ui: &mut egui::Ui, rgba: [u8; 4], selected: bool, tooltip: &str) 
     resp.on_hover_text(tooltip).clicked()
 }
 
-fn to_color32(c: [u8; 4]) -> Color32 {
+pub(crate) fn to_color32(c: [u8; 4]) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3])
 }
 
-fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+pub(crate) fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
 }
 
@@ -2737,12 +2737,23 @@ fn handle_cursor(handle: ResizeHandle) -> CursorIcon {
     }
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tooltip: &str) -> bool {
-    icon_button_state(ui, icon, active, true, tooltip)
+pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tooltip: &str) -> bool {
+    icon_button_state(ui, icon, active, true, 34.0, tooltip)
 }
 
-fn icon_button_enabled(ui: &mut egui::Ui, icon: Icon, enabled: bool, tooltip: &str) -> bool {
-    icon_button_state(ui, icon, false, enabled, tooltip)
+pub(crate) fn icon_button_enabled(ui: &mut egui::Ui, icon: Icon, enabled: bool, tooltip: &str) -> bool {
+    icon_button_state(ui, icon, false, enabled, 34.0, tooltip)
+}
+
+pub(crate) fn compact_icon_button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    active: bool,
+    enabled: bool,
+    side: f32,
+    tooltip: &str,
+) -> bool {
+    icon_button_state(ui, icon, active, enabled, side, tooltip)
 }
 
 fn icon_button_state(
@@ -2750,10 +2761,11 @@ fn icon_button_state(
     icon: Icon,
     active: bool,
     enabled: bool,
+    side: f32,
     tooltip: &str,
 ) -> bool {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(side, side), sense);
     let bg = if active {
         Color32::from_rgb(97, 226, 198)
     } else if enabled && resp.hovered() {
@@ -2769,7 +2781,7 @@ fn icon_button_state(
         Color32::from_rgb(242, 245, 249)
     };
     ui.painter().rect_filled(rect, 6.0, bg);
-    icons::draw(ui.painter(), rect.shrink(4.0), icon, fg);
+    icons::draw(ui.painter(), rect.shrink((side * 0.12).clamp(2.0, 4.0)), icon, fg);
     resp.on_hover_text(tooltip).clicked() && enabled
 }
 

@@ -149,10 +149,23 @@ def _session_file(directory, name):
     return candidate
 
 
+def resolve_media_binary(name):
+    """Prefer bundled runtime/ffmpeg binaries next to the app, then fall back to PATH."""
+    here = Path(__file__).resolve().parent
+    exe_name = f"{name}.exe" if os.name == "nt" and not name.lower().endswith(".exe") else name
+    for candidate in (
+        here.parent / "runtime" / "ffmpeg" / exe_name,
+        here / "runtime" / "ffmpeg" / exe_name,
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which(name)
+
+
 def _executable(name):
-    value = shutil.which(name)
+    value = resolve_media_binary(name)
     if not value:
-        raise RuntimeError(f"{name} was not found on PATH.")
+        raise RuntimeError(f"{name} was not found in the bundled runtime or on PATH.")
     return value
 
 

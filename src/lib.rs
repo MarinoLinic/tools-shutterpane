@@ -1,6 +1,7 @@
 pub mod annotations;
 pub mod app;
 pub mod icons;
+pub mod live_overlay;
 pub mod overlay;
 pub mod platform;
 pub mod recorder_bridge;

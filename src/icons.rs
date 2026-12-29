@@ -27,6 +27,10 @@ pub enum Icon {
     Close,
     Play,
     Refresh,
+    Interact,
+    Eye,
+    EyeOff,
+    ClearAll,
 }
 
 impl From<Tool> for Icon {
@@ -240,6 +244,73 @@ pub fn draw(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.line_segment([tip, tip + vec2(side * 0.20, -side * 0.06)], stroke);
                 painter.line_segment([tip, tip + vec2(side * 0.02, -side * 0.22)], stroke);
             }
+        }
+        Icon::Interact => {
+            // Solid pointer arrow with slight tail, distinct from hollow Select outline.
+            let pts = vec![
+                pos2(r.left() + side * 0.20, r.top() + side * 0.10),
+                pos2(r.left() + side * 0.20, r.bottom() - side * 0.16),
+                pos2(r.left() + side * 0.42, r.center().y + side * 0.04),
+                pos2(r.right() - side * 0.16, r.center().y + side * 0.04),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            painter.line_segment(
+                [
+                    pos2(r.left() + side * 0.40, r.center().y + side * 0.06),
+                    pos2(r.left() + side * 0.56, r.bottom() - side * 0.08),
+                ],
+                Stroke::new((side * 0.13).clamp(1.6, 2.4), color),
+            );
+        }
+        Icon::Eye => {
+            let mut top = Vec::with_capacity(9);
+            let mut bot = Vec::with_capacity(9);
+            let hw = side * 0.44;
+            let hh = side * 0.27;
+            for i in 0..=8 {
+                let t = (i as f32 / 8.0) * 2.0 - 1.0;
+                let y = hh * (1.0 - t * t);
+                top.push(pos2(c.x + hw * t, c.y - y));
+                bot.push(pos2(c.x + hw * t, c.y + y));
+            }
+            painter.add(egui::Shape::line(top, stroke));
+            painter.add(egui::Shape::line(bot, stroke));
+            painter.circle_filled(c, side * 0.14, color);
+        }
+        Icon::EyeOff => {
+            let mut top = Vec::with_capacity(9);
+            let mut bot = Vec::with_capacity(9);
+            let hw = side * 0.44;
+            let hh = side * 0.27;
+            for i in 0..=8 {
+                let t = (i as f32 / 8.0) * 2.0 - 1.0;
+                let y = hh * (1.0 - t * t);
+                top.push(pos2(c.x + hw * t, c.y - y));
+                bot.push(pos2(c.x + hw * t, c.y + y));
+            }
+            painter.add(egui::Shape::line(top, stroke));
+            painter.add(egui::Shape::line(bot, stroke));
+            painter.circle_stroke(c, side * 0.13, stroke);
+            painter.line_segment(
+                [
+                    pos2(r.left() + side * 0.12, r.bottom() - side * 0.12),
+                    pos2(r.right() - side * 0.12, r.top() + side * 0.12),
+                ],
+                stroke,
+            );
+        }
+        Icon::ClearAll => {
+            let w = side * 0.56;
+            let h = side * 0.12;
+            for i in 0..3 {
+                let y = r.top() + side * (0.24 + i as f32 * 0.24);
+                let x = r.left() + side * (0.12 + i as f32 * 0.08);
+                painter.line_segment([pos2(x, y), pos2((x + w).min(r.right() - side * 0.08), y)], stroke);
+            }
+            let cx = r.right() - side * 0.18;
+            let cy = r.bottom() - side * 0.18;
+            painter.line_segment([pos2(cx - h, cy - h), pos2(cx + h, cy + h)], stroke);
+            painter.line_segment([pos2(cx - h, cy + h), pos2(cx + h, cy - h)], stroke);
         }
     }
 }

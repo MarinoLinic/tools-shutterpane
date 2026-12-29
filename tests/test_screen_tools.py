@@ -86,6 +86,23 @@ class CaptureContracts(unittest.TestCase):
             recorder.stop()
         audio.assert_not_called()
 
+    def test_resolve_media_binary_prefers_bundled_runtime_over_path(self):
+        import recording_recovery as recovery
+        bundle = self.work / 'bundle'
+        engine_dir = bundle / 'engine'
+        ffmpeg_dir = bundle / 'runtime' / 'ffmpeg'
+        engine_dir.mkdir(parents=True)
+        ffmpeg_dir.mkdir(parents=True)
+        fake_ffmpeg = ffmpeg_dir / ('ffmpeg.exe' if screen.os.name == 'nt' else 'ffmpeg')
+        fake_ffmpeg.write_bytes(b'stub')
+        fake_module = engine_dir / 'recording_recovery.py'
+        with patch.object(recovery, '__file__', str(fake_module)), patch.object(recovery.shutil, 'which', return_value=r'C:\system\ffmpeg.exe') as which:
+            self.assertEqual(recovery.resolve_media_binary('ffmpeg'), str(fake_ffmpeg))
+            which.assert_not_called()
+        with patch.object(recovery, '__file__', str(fake_module)), patch.object(recovery.shutil, 'which', return_value=r'C:\system\ffprobe.exe') as which:
+            self.assertEqual(recovery.resolve_media_binary('ffprobe'), r'C:\system\ffprobe.exe')
+            which.assert_called_once_with('ffprobe')
+
 
 if __name__ == '__main__':
     unittest.main()

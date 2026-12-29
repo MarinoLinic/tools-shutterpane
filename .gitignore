@@ -5,6 +5,7 @@ __pycache__/
 *.pyc
 .setup/
 target/
+dist/
 *.mp4
 *.png
 !docs/screenshots/*.png

@@ -9,16 +9,26 @@ import json
 import math
 import uuid
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import threading
 import time
-from recording_audio import AudioCapture, AUDIO_CHOICES
-from recording_recovery import SessionLock, save_session, inspect_fragments, finalize_session
-
 
 APP_DIR = Path(__file__).resolve().parent
+# Embeddable Python runs in isolated mode (._pth) and may omit the script folder.
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+from recording_audio import AudioCapture, AUDIO_CHOICES
+from recording_recovery import (
+    SessionLock,
+    save_session,
+    inspect_fragments,
+    finalize_session,
+    resolve_media_binary,
+)
+
+
 DEFAULT_RECORDINGS = APP_DIR / "recordings"
 FPS_CHOICES = (15, 24, 30, 60)
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -63,9 +73,9 @@ def source_from(args: argparse.Namespace) -> str:
 
 
 def probe(path: Path) -> dict:
-    executable = shutil.which("ffprobe")
+    executable = resolve_media_binary("ffprobe")
     if not executable:
-        raise RuntimeError("FFprobe was not found on PATH.")
+        raise RuntimeError("FFprobe was not found in the bundled runtime or on PATH.")
     result = subprocess.run([executable, "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
                             capture_output=True, encoding="utf-8", errors="replace", timeout=30, creationflags=HIDDEN)
     if result.returncode:
@@ -108,8 +118,10 @@ def run_screenshot(args: argparse.Namespace) -> int:
 
 
 def run_doctor(args: argparse.Namespace) -> int:
-    ready = os.name == "nt" and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
-    emit(args, "ready" if ready else "failed", windows=os.name == "nt", ffmpeg=shutil.which("ffmpeg"), ffprobe=shutil.which("ffprobe"),
+    ffmpeg_path = resolve_media_binary("ffmpeg")
+    ffprobe_path = resolve_media_binary("ffprobe")
+    ready = os.name == "nt" and bool(ffmpeg_path) and bool(ffprobe_path)
+    emit(args, "ready" if ready else "failed", windows=os.name == "nt", ffmpeg=ffmpeg_path, ffprobe=ffprobe_path,
          **({} if ready else {"error": "Windows, FFmpeg and FFprobe are required."}))
     return 0 if ready else 1
 
@@ -154,9 +166,9 @@ def visible_window_titles() -> list[str]:
 
 
 def ffmpeg_executable() -> str:
-    executable = shutil.which("ffmpeg")
+    executable = resolve_media_binary("ffmpeg")
     if not executable:
-        raise RuntimeError("FFmpeg was not found on PATH. Install FFmpeg or add ffmpeg.exe to PATH.")
+        raise RuntimeError("FFmpeg was not found in the bundled runtime or on PATH. Install FFmpeg or add ffmpeg.exe to PATH.")
     return executable
 
 
