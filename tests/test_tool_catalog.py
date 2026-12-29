@@ -6,8 +6,13 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import check_tool_catalog as catalog
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+CATALOG_SCRIPT = SCRIPTS_DIR / "check_tool_catalog.py"
+if CATALOG_SCRIPT.is_file():
+    sys.path.insert(0, str(SCRIPTS_DIR))
+    import check_tool_catalog as catalog
+else:
+    catalog = None
 
 
 def _write(path: Path, content: str) -> None:
@@ -15,6 +20,10 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+@unittest.skipUnless(
+    CATALOG_SCRIPT.is_file(),
+    "Local-only check_tool_catalog.py is absent in public checkouts",
+)
 class ToolCatalogTests(unittest.TestCase):
     def _build_fixture(self, root: Path, *, repo_skill: str | None = None, installed_skill: str | None = None) -> tuple[Path, Path]:
         programs = root / "dev"
