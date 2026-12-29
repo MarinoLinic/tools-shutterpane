@@ -10,6 +10,8 @@ dist/
 *.png
 !docs/screenshots/*.png
 !assets/app-icon.png
+!site/assets/*.png
+!site/assets/screenshots/*.png
 *.webm
 Shutterpane.lnk
 TOOL_CATALOG.md
