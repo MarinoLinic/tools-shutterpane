@@ -25,17 +25,18 @@ mod imp {
         UI::{
             Input::KeyboardAndMouse::{MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, UnregisterHotKey, VK_SNAPSHOT},
             Shell::{
-                NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-                Shell_NotifyIconW,
+                NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+                NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-                DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HICON, IDI_APPLICATION,
-                IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LoadIconW, LoadImageW, MF_SEPARATOR,
-                MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, KillTimer,
-                RegisterWindowMessageW, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-                TrackPopupMenu, TranslateMessage, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY,
-                WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW,
+                DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HICON,
+                IDI_APPLICATION, IMAGE_ICON, KillTimer, LR_DEFAULTSIZE, LR_SHARED, LoadIconW,
+                LoadImageW, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW,
+                PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+                SetTimer, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage,
+                WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP,
+                WM_TIMER, WM_USER, WNDCLASSW,
             },
         },
     };
@@ -48,6 +49,9 @@ mod imp {
     const ID_HOTKEY_CAPTURE: i32 = 1;
     const ID_HOTKEY_FULL: i32 = 2;
     const WM_APP_TRAY: u32 = WM_USER + 1;
+    const WM_APP_RECLAIM_HOTKEY: u32 = WM_USER + 2;
+    const WM_APP_QUERY_HOTKEY: u32 = WM_USER + 3;
+    const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
     const TRAY_ICON_ID: u32 = 1;
 
     const CMD_CAPTURE: usize = 1001;
@@ -55,10 +59,14 @@ mod imp {
     const CMD_RECORD: usize = 1003;
     const CMD_HUB: usize = 1004;
     const CMD_EXIT: usize = 1005;
+    const CMD_STARTUP: usize = 1006;
+    const CMD_CLAIM_PRTSC: usize = 1007;
 
     const RETRY_TIMER: usize = 1;
     static HOTKEY_ACTIVE: AtomicBool = AtomicBool::new(false);
     static FULL_HOTKEY_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static BALLOON_SHOWN: AtomicBool = AtomicBool::new(false);
+    static RETRY_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
     static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
     static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -183,17 +191,37 @@ mod imp {
         };
         if with_tip {
             let tip = if HOTKEY_ACTIVE.load(Ordering::Relaxed) {
-                "Shutterpane — Press Print Screen to capture"
+                "Shutterpane - Press Print Screen to capture"
             } else {
                 "Shutterpane (Print Screen already in use)"
             };
-            let encoded: Vec<u16> = tip.encode_utf16().collect();
-            let max_len = nid.szTip.len().saturating_sub(1);
-            let n = encoded.len().min(max_len);
-            nid.szTip[..n].copy_from_slice(&encoded[..n]);
-            nid.szTip[n] = 0;
+            copy_utf16_fixed(&mut nid.szTip, tip);
         }
         nid
+    }
+
+    fn copy_utf16_fixed(dst: &mut [u16], text: &str) {
+        let encoded: Vec<u16> = text.encode_utf16().collect();
+        let max_len = dst.len().saturating_sub(1);
+        let n = encoded.len().min(max_len);
+        dst[..n].copy_from_slice(&encoded[..n]);
+        dst[n] = 0;
+    }
+
+    unsafe fn show_hotkey_blocked_balloon(hwnd: HWND) {
+        unsafe {
+            let hinst = GetModuleHandleW(ptr::null());
+            let hicon = load_tray_icon(hinst);
+            let mut nid = build_notify_icon_data(hwnd, hicon, true);
+            nid.uFlags |= NIF_INFO;
+            nid.dwInfoFlags = NIIF_WARNING;
+            copy_utf16_fixed(&mut nid.szInfoTitle, "Shutterpane: Print Screen is in use");
+            copy_utf16_fixed(
+                &mut nid.szInfo,
+                "Another app or Windows Snipping Tool holds Print Screen. Click here to fix it, or click the tray icon to capture.",
+            );
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
     }
 
     // Explorer and other programs can still be starting at sign-in. Retry only
@@ -221,6 +249,14 @@ mod imp {
             {
                 KillTimer(hwnd, RETRY_TIMER);
             } else {
+                let attempts = RETRY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+                if icon_ready
+                    && attempts >= 1
+                    && !HOTKEY_ACTIVE.load(Ordering::Relaxed)
+                    && !BALLOON_SHOWN.swap(true, Ordering::Relaxed)
+                {
+                    show_hotkey_blocked_balloon(hwnd);
+                }
                 SetTimer(hwnd, RETRY_TIMER, 3000, None);
             }
         }
@@ -243,6 +279,8 @@ mod imp {
             let full = wide("Full Screen\tShift+Print Screen");
             let record = wide("Select Area && Record");
             let hub = wide("Open Shutterpane Hub");
+            let startup = wide("Start with Windows");
+            let claim = wide("Fix Print Screen (in use by another app)");
             let exit = wide("Exit Shutterpane");
 
             AppendMenuW(menu, MF_STRING, CMD_CAPTURE, capture.as_ptr());
@@ -250,6 +288,16 @@ mod imp {
             AppendMenuW(menu, MF_STRING, CMD_RECORD, record.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, CMD_HUB, hub.as_ptr());
+            let startup_flags = MF_STRING
+                | if platform::is_run_at_startup_enabled() {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            AppendMenuW(menu, startup_flags, CMD_STARTUP, startup.as_ptr());
+            if !HOTKEY_ACTIVE.load(Ordering::Relaxed) {
+                AppendMenuW(menu, MF_STRING, CMD_CLAIM_PRTSC, claim.as_ptr());
+            }
             AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
             AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
 
@@ -295,12 +343,25 @@ mod imp {
                     }
                     0
                 }
+                WM_APP_QUERY_HOTKEY => {
+                    if HOTKEY_ACTIVE.load(Ordering::Relaxed) {
+                        1
+                    } else {
+                        0
+                    }
+                }
+                WM_APP_RECLAIM_HOTKEY => {
+                    register_tray(hwnd);
+                    0
+                }
                 WM_APP_TRAY => {
                     let event = lparam as u32;
                     if event == WM_LBUTTONUP {
                         launch_capture(false, false);
                     } else if event == WM_RBUTTONUP {
                         show_tray_menu(hwnd);
+                    } else if event == NIN_BALLOONUSERCLICK {
+                        open_hub();
                     }
                     0
                 }
@@ -310,6 +371,17 @@ mod imp {
                         CMD_FULL => launch_capture(true, false),
                         CMD_RECORD => launch_capture(false, true),
                         CMD_HUB => open_hub(),
+                        CMD_STARTUP => {
+                            let next = !platform::is_run_at_startup_enabled();
+                            let _ = platform::set_run_at_startup(next);
+                        }
+                        CMD_CLAIM_PRTSC => {
+                            let _ = platform::claim_print_screen_from_snipping_tool();
+                            register_tray(hwnd);
+                            if !HOTKEY_ACTIVE.load(Ordering::Relaxed) {
+                                open_hub();
+                            }
+                        }
                         CMD_EXIT => {
                             signal_exit_overlay();
                             DestroyWindow(hwnd);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 - 2026-12-29
+
+- **Always-on background tray like Lightshot.** Opening Shutterpane now starts the background tray resident for both installed and portable builds, and closing the hub keeps `Print Screen` active until you choose **Exit Shutterpane** from the tray.
+- **Standard Windows startup and default Print Screen claim.** Both the installer and `install-desktop.ps1` register `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Shutterpane` (cleaning up legacy `Startup\Shutterpane.lnk` entries) and disable Windows Snipping Tool's Print Screen override by default.
+- **Hotkey status, 1-click fix, and tray warning.** The hub now shows live `Print Screen` status, a **Start with Windows** toggle, and a **Fix Print Screen** button when Snipping Tool or another app holds the key. The tray menu also adds **Start with Windows** and **Fix Print Screen**, and shows a one-time warning balloon if `Print Screen` remains blocked after sign-in.
+- **Cleaner packaging cache.** `tools/package-release.ps1` now caches downloaded Python and FFmpeg archives under `%TEMP%\shutterpane-release-cache` instead of inside the repository checkout.
+
 ## 0.2.0 - 2026-12-29
 
 - **Live recording annotations.** Area and Full Screen recordings now show a vertical side HUD rail excluded from the captured video (`WDA_EXCLUDEFROMCAPTURE`). Draw arrows, boxes, ellipses, pen strokes, highlights, numbered steps, and typed text labels directly onto the recorded video via a click-through layered canvas.

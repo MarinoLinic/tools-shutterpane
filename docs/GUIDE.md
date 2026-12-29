@@ -8,7 +8,9 @@ Shutterpane captures Windows screenshots, annotates regions with vector markup, 
 2. Press **Print Screen** to open the capture overlay and drag a region.
 3. Choose **Copy** (`Ctrl+C`), **Save** (`Ctrl+S`), **Save as...** (`Ctrl+Shift+S`), **Pin** (`Ctrl+P`), or **Record** (`Ctrl+R`).
 
-When installed with the startup option, Shutterpane stays in the notification area so `Print Screen` and `Shift+Print Screen` work after you close the hub window.
+When Shutterpane opens, it starts a lightweight tray listener in the notification area so `Print Screen` and `Shift+Print Screen` stay ready after you close the hub, just like Lightshot. Only **Exit Shutterpane** in the tray menu closes the background listener.
+
+The hub shows live hotkey status (`Print Screen ready · Running in tray`), a **Start with Windows** checkbox (using `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Shutterpane`), and a **Fix Print Screen** button if another app holds the key. The tray right-click menu also includes **Start with Windows**.
 
 ## Screenshot overlay shortcuts
 

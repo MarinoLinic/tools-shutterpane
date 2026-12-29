@@ -3,7 +3,8 @@ param(
     [switch]$NoDesktopShortcut,
     [switch]$NoStartup,
     [switch]$NoLaunchTray,
-    [switch]$ClaimPrintScreen
+    [switch]$ClaimPrintScreen,
+    [switch]$KeepSnippingToolPrintScreen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -114,17 +115,30 @@ Write-Shortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Shutterpan
 if (-not $NoDesktopShortcut) {
     Write-Shortcut (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Shutterpane.lnk')
 }
-if (-not $NoStartup) {
-    Write-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Shutterpane.lnk') '--tray'
+$legacyStartup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Shutterpane.lnk'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (Test-Path -LiteralPath $legacyStartup) {
+    Remove-Item -LiteralPath $legacyStartup -Force -ErrorAction SilentlyContinue
 }
-if ($ClaimPrintScreen) {
+if (-not $NoStartup) {
+    Set-ItemProperty -Path $runKey -Name 'Shutterpane' -Value "`"$exe`" --tray" -Type String -Force
+}
+if (-not $KeepSnippingToolPrintScreen -or $ClaimPrintScreen) {
     $kbPath = 'HKCU:\Control Panel\Keyboard'
     if (Test-Path -LiteralPath $kbPath) {
         Set-ItemProperty -Path $kbPath -Name 'PrintScreenKeyForSnippingEnabled' -Value 0 -Type DWord -Force
     }
 }
 if (-not $NoLaunchTray) {
-    Start-Process -FilePath $exe -ArgumentList '--tray' -WorkingDirectory $installDir
+    # Create the tray outside the caller's shell/job so Print Screen stays alive after exit.
+    try {
+        $null = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+            CommandLine = "`"$exe`" --tray"
+            CurrentDirectory = $installDir
+        } -ErrorAction Stop
+    } catch {
+        Start-Process -FilePath $exe -ArgumentList '--tray' -WorkingDirectory $installDir
+    }
 }
 
 Write-Output "Installed Shutterpane: $exe"

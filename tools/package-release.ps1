@@ -22,7 +22,7 @@ $pythonUrl = "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVer
 $ffmpegBuildName = 'ffmpeg-n8.1-latest-win64-gpl-shared-8.1'
 $ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$ffmpegBuildName.zip"
 
-$cacheDir = Join-Path $repoRoot '.setup\release-cache'
+$cacheDir = Join-Path $env:TEMP 'shutterpane-release-cache'
 $distDir = Join-Path $repoRoot 'dist'
 $stageName = "Shutterpane-$Version-windows-x64"
 $stageDir = Join-Path $distDir $stageName

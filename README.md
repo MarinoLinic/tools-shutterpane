@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe"><strong>Download Installer (.exe)</strong></a>
-  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip">Portable ZIP</a>
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-Setup-0.2.1-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-0.2.1-windows-x64.zip">Portable ZIP</a>
   · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
   · <a href="docs/GUIDE.md">User Guide</a>
   · <a href="AI_USAGE.md">CLI Docs</a>
@@ -26,7 +26,9 @@
 
 ![Shutterpane recording with live arrows, boxes, text, and capture-excluded side rail](docs/screenshots/shutterpane-live-recording.png)
 
-**[New in 0.2.0](CHANGELOG.md):** Draw arrows, shapes, highlights, numbered steps, and text directly onto Area and Full Screen recordings from a side rail that stays out of the video. Both the installer and portable ZIP bundle Python 3.12 and FFmpeg/FFprobe.
+**[New in 0.2.1](CHANGELOG.md):** Shutterpane now runs in the background system tray like Lightshot, starts at Windows sign-in via the standard Run key, claims `Print Screen` from Snipping Tool by default, shows live hotkey status with a 1-click **Fix Print Screen** button in the hub, and warns via tray notification if another app holds `Print Screen`.
+
+**[0.2.0](CHANGELOG.md):** Draw arrows, shapes, highlights, numbered steps, and text directly onto Area and Full Screen recordings from a side rail that stays out of the video. Both the installer and portable ZIP bundle Python 3.12 and FFmpeg/FFprobe.
 
 ## Features
 
@@ -47,16 +49,16 @@ Saved screenshots and recordings also share `screen annotate` for crops, timed m
 
 Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
 
-- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-Setup-0.2.0-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane` with optional desktop shortcut, startup tray resident, Print Screen key claim, and `screen` CLI PATH entry.
-- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/Shutterpane-0.2.0-windows-x64.zip)** runs straight from any folder. Extract it and open `Shutterpane.exe` or run `bin\screen.cmd`.
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-Setup-0.2.1-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/Shutterpane-0.2.1-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
 
-The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.0/SHA256SUMS.txt):
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.1/SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash .\Shutterpane-Setup-0.2.0-x64.exe -Algorithm SHA256
+Get-FileHash .\Shutterpane-Setup-0.2.1-x64.exe -Algorithm SHA256
 ```
 
-If Windows opens Snipping Tool when you press **Print Screen**, check the Print Screen option in the installer or disable **Use the Print screen key to open screen capture** under **Windows Settings > Accessibility > Keyboard**.
+If another app holds **Print Screen**, Shutterpane shows a tray warning and a **Fix Print Screen** button in the hub (or right-click the tray icon).
 
 ## Shortcuts
 

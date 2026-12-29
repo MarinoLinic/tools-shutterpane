@@ -12,8 +12,18 @@ fn parse_mode() -> Result<LaunchMode> {
     let Some(first) = args.next() else {
         return Ok(LaunchMode::Hub {
             initial_record_region: None,
+            auto_start_tray: true,
         });
     };
+    if first == "--no-tray" {
+        if let Some(extra) = args.next() {
+            anyhow::bail!("Unknown --no-tray option: {}", extra.to_string_lossy());
+        }
+        return Ok(LaunchMode::Hub {
+            initial_record_region: None,
+            auto_start_tray: false,
+        });
+    }
     if first == "--tray" {
         if let Some(extra) = args.next() {
             anyhow::bail!("Unknown --tray option: {}", extra.to_string_lossy());
@@ -153,6 +163,7 @@ fn parse_mode() -> Result<LaunchMode> {
                 width,
                 height,
             }),
+            auto_start_tray: true,
         });
     }
     if first == "--render-review" {

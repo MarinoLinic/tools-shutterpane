@@ -41,6 +41,7 @@ $shortcuts = @(
 foreach ($shortcut in $shortcuts) {
     Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
 }
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Shutterpane' -ErrorAction SilentlyContinue
 
 if (Test-Path -LiteralPath $installDir) {
     Remove-Item -LiteralPath $installDir -Recurse -Force

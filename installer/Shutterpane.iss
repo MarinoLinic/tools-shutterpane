@@ -38,8 +38,14 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 Name: "startup"; Description: "Start Shutterpane in the system tray at sign-in (Print Screen hotkey)"
-Name: "claimprtsc"; Description: "Disable Windows Snipping Tool on Print Screen so Shutterpane claims the key"; Flags: unchecked
+Name: "claimprtsc"; Description: "Disable Windows Snipping Tool on Print Screen so Shutterpane claims the key"
 Name: "addpath"; Description: "Add the screen CLI (bin\) to your user PATH"; Flags: unchecked
+
+[InstallDelete]
+Type: files; Name: "{userstartup}\Shutterpane.lnk"
+
+[UninstallDelete]
+Type: files; Name: "{userstartup}\Shutterpane.lnk"
 
 [Files]
 Source: "..\dist\Shutterpane-{#ProductVersion}-windows-x64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -47,14 +53,13 @@ Source: "..\dist\Shutterpane-{#ProductVersion}-windows-x64\*"; DestDir: "{app}";
 [Icons]
 Name: "{autoprograms}\Shutterpane"; Filename: "{app}\Shutterpane.exe"; IconFilename: "{app}\Shutterpane.ico"; Comment: "Shutterpane screenshots, live markup, and screen recording"; Check: not WizardNoIcons
 Name: "{autodesktop}\Shutterpane"; Filename: "{app}\Shutterpane.exe"; IconFilename: "{app}\Shutterpane.ico"; Tasks: desktopicon
-Name: "{userstartup}\Shutterpane"; Filename: "{app}\Shutterpane.exe"; Parameters: "--tray"; IconFilename: "{app}\Shutterpane.ico"; Tasks: startup
 
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Shutterpane"; ValueData: """{app}\Shutterpane.exe"" --tray"; Flags: uninsdeletevalue; Tasks: startup
 Root: HKCU; Subkey: "Control Panel\Keyboard"; ValueType: dword; ValueName: "PrintScreenKeyForSnippingEnabled"; ValueData: 0; Tasks: claimprtsc
 
 [Run]
 Filename: "{app}\Shutterpane.exe"; Parameters: "--tray"; WorkingDir: "{app}"; Tasks: startup; Flags: nowait skipifsilent
-Filename: "{app}\Shutterpane.exe"; WorkingDir: "{app}"; Description: "Launch Shutterpane"; Flags: postinstall nowait skipifsilent unchecked
 
 [Code]
 const

@@ -1,5 +1,12 @@
 use image::RgbaImage;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayHotkeyStatus {
+    Active,
+    HotkeyBlocked { snipping_tool_enabled: bool },
+    TrayStopped,
+}
+
 #[derive(Clone)]
 pub struct CapturedDesktop {
     pub origin_x: i32,
@@ -495,6 +502,205 @@ mod imp {
         };
         if selected { Ok(()) } else { open_path(file.parent().context("Missing capture folder")?) }
     }
+
+    const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+    const RUN_VALUE: &str = "Shutterpane";
+    const KB_SUBKEY: &str = r"Control Panel\Keyboard";
+    const SNIP_VALUE: &str = "PrintScreenKeyForSnippingEnabled";
+    pub(crate) const WM_APP_RECLAIM_HOTKEY: u32 = 0x0400 + 2; // WM_USER + 2
+    pub(crate) const WM_APP_QUERY_HOTKEY: u32 = 0x0400 + 3; // WM_USER + 3
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn legacy_startup_shortcut() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA").map(|appdata| {
+            std::path::PathBuf::from(appdata)
+                .join(r"Microsoft\Windows\Start Menu\Programs\Startup\Shutterpane.lnk")
+        })
+    }
+
+    fn reg_has_run_value() -> bool {
+        use windows_sys::Win32::System::Registry::*;
+        let subkey = wide(RUN_SUBKEY);
+        let value = wide(RUN_VALUE);
+        let mut hkey: HKEY = ptr::null_mut();
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) != 0
+            {
+                return false;
+            }
+            let mut kind: u32 = 0;
+            let mut size: u32 = 0;
+            let status = RegQueryValueExW(
+                hkey,
+                value.as_ptr(),
+                ptr::null(),
+                &mut kind,
+                ptr::null_mut(),
+                &mut size,
+            );
+            RegCloseKey(hkey);
+            status == 0 && size > 0
+        }
+    }
+
+    pub fn is_run_at_startup_enabled() -> bool {
+        reg_has_run_value() || legacy_startup_shortcut().is_some_and(|p| p.is_file())
+    }
+
+    pub fn set_run_at_startup(enabled: bool) -> Result<()> {
+        use windows_sys::Win32::System::Registry::*;
+        let subkey = wide(RUN_SUBKEY);
+        let value = wide(RUN_VALUE);
+        let mut hkey: HKEY = ptr::null_mut();
+        unsafe {
+            let status = RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                ptr::null(),
+                &mut hkey,
+                ptr::null_mut(),
+            );
+            anyhow::ensure!(status == 0, "Could not open Windows startup registry key (error {status}).");
+            let op_status = if enabled {
+                let exe = std::env::current_exe().context("Locate Shutterpane executable")?;
+                let cmd = wide(&format!("\"{}\" --tray", exe.display()));
+                let byte_len = (cmd.len() * 2) as u32;
+                RegSetValueExW(
+                    hkey,
+                    value.as_ptr(),
+                    0,
+                    REG_SZ,
+                    cmd.as_ptr() as *const u8,
+                    byte_len,
+                )
+            } else {
+                let del = RegDeleteValueW(hkey, value.as_ptr());
+                // ERROR_FILE_NOT_FOUND (2) is fine when removing.
+                if del == 2 { 0 } else { del }
+            };
+            RegCloseKey(hkey);
+            anyhow::ensure!(op_status == 0, "Could not update Windows startup setting (error {op_status}).");
+        }
+        // Clean up any legacy Startup shortcut so Shutterpane never double-launches.
+        if let Some(shortcut) = legacy_startup_shortcut()
+            && shortcut.is_file()
+        {
+            let _ = std::fs::remove_file(shortcut);
+        }
+        Ok(())
+    }
+
+    pub fn is_snipping_tool_claiming_print_screen() -> bool {
+        use windows_sys::Win32::System::Registry::*;
+        let subkey = wide(KB_SUBKEY);
+        let value = wide(SNIP_VALUE);
+        let mut hkey: HKEY = ptr::null_mut();
+        unsafe {
+            if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) != 0
+            {
+                return false;
+            }
+            let mut kind: u32 = 0;
+            let mut data: u32 = 0;
+            let mut size: u32 = core::mem::size_of::<u32>() as u32;
+            let status = RegQueryValueExW(
+                hkey,
+                value.as_ptr(),
+                ptr::null(),
+                &mut kind,
+                (&mut data as *mut u32) as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(hkey);
+            status == 0 && kind == REG_DWORD && data != 0
+        }
+    }
+
+    pub fn claim_print_screen_from_snipping_tool() -> Result<()> {
+        use windows_sys::Win32::System::Registry::*;
+        let subkey = wide(KB_SUBKEY);
+        let value = wide(SNIP_VALUE);
+        let mut hkey: HKEY = ptr::null_mut();
+        unsafe {
+            let status = RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                ptr::null(),
+                &mut hkey,
+                ptr::null_mut(),
+            );
+            anyhow::ensure!(status == 0, "Could not open keyboard registry key (error {status}).");
+            let data: u32 = 0;
+            let set = RegSetValueExW(
+                hkey,
+                value.as_ptr(),
+                0,
+                REG_DWORD,
+                (&data as *const u32) as *const u8,
+                core::mem::size_of::<u32>() as u32,
+            );
+            RegCloseKey(hkey);
+            anyhow::ensure!(set == 0, "Could not update Print Screen setting (error {set}).");
+        }
+        notify_tray_reclaim_hotkey();
+        Ok(())
+    }
+
+    pub fn notify_tray_reclaim_hotkey() {
+        let cls = wide("ShutterpaneTrayWindowClass");
+        let title = wide("Shutterpane Tray");
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), title.as_ptr());
+            if !hwnd.is_null() {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    hwnd,
+                    WM_APP_RECLAIM_HOTKEY,
+                    0,
+                    0,
+                );
+            }
+        }
+    }
+
+    pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+        let cls = wide("ShutterpaneTrayWindowClass");
+        let title = wide("Shutterpane Tray");
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), title.as_ptr());
+            if hwnd.is_null() {
+                return super::TrayHotkeyStatus::TrayStopped;
+            }
+            let mut result: usize = 0;
+            let ok = SendMessageTimeoutW(
+                hwnd,
+                WM_APP_QUERY_HOTKEY,
+                0,
+                0,
+                SMTO_ABORTIFHUNG,
+                200,
+                &mut result,
+            );
+            if ok != 0 && result == 1 {
+                super::TrayHotkeyStatus::Active
+            } else {
+                super::TrayHotkeyStatus::HotkeyBlocked {
+                    snipping_tool_enabled: is_snipping_tool_claiming_print_screen(),
+                }
+            }
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -570,12 +776,35 @@ mod imp {
         };
         open_path(dir)
     }
+
+    pub fn is_run_at_startup_enabled() -> bool {
+        false
+    }
+
+    pub fn set_run_at_startup(_enabled: bool) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn is_snipping_tool_claiming_print_screen() -> bool {
+        false
+    }
+
+    pub fn claim_print_screen_from_snipping_tool() -> Result<()> {
+        Ok(())
+    }
+
+    pub fn notify_tray_reclaim_hotkey() {}
+
+    pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
+        super::TrayHotkeyStatus::TrayStopped
+    }
 }
 
 pub use imp::{
-    RecordingShade,
-    capture_virtual_desktop, enable_dpi_awareness, exclude_window_from_capture_by_title,
-    hide_window_by_title, is_window_visible_by_title, open_path, pin_fullscreen_overlay_window,
-    primary_screen_rect, reveal_in_explorer, show_window_by_title, system_dpi_scale,
-    virtual_screen_rect, visible_window_titles, wake_hidden_overlay_window,
+    RecordingShade, capture_virtual_desktop, claim_print_screen_from_snipping_tool,
+    enable_dpi_awareness, exclude_window_from_capture_by_title, hide_window_by_title,
+    is_run_at_startup_enabled, is_snipping_tool_claiming_print_screen, is_window_visible_by_title,
+    notify_tray_reclaim_hotkey, open_path, pin_fullscreen_overlay_window, primary_screen_rect,
+    reveal_in_explorer, set_run_at_startup, show_window_by_title, system_dpi_scale,
+    tray_hotkey_status, virtual_screen_rect, visible_window_titles, wake_hidden_overlay_window,
 };

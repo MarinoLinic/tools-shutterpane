@@ -64,6 +64,7 @@ const HUD_DRAWER_W: f32 = 248.0;
 pub enum LaunchMode {
     Hub {
         initial_record_region: Option<SelectionRect>,
+        auto_start_tray: bool,
     },
     Tray,
     CaptureQuick {
@@ -289,11 +290,13 @@ pub fn run(mode: LaunchMode) -> Result<()> {
         LaunchMode::Tray => unreachable!(),
         LaunchMode::Hub {
             initial_record_region,
+            auto_start_tray,
         } => {
             #[cfg(windows)]
-            if initial_record_region.is_none() {
-                ensure_installed_tray()?;
+            if auto_start_tray {
+                ensure_tray_running()?;
             }
+            let _ = auto_start_tray;
             run_hub(settings, fonts, initial_record_region)
         }
         LaunchMode::CaptureQuick {
@@ -322,18 +325,8 @@ pub fn run(mode: LaunchMode) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn ensure_installed_tray() -> Result<()> {
-    // The Startup shortcut is the installer's opt-in. Keep standalone builds,
-    // recorder subprocesses and installations without startup hotkey-free.
-    let Some(appdata) = std::env::var_os("APPDATA") else { return Ok(()) };
-    let shortcut = PathBuf::from(appdata)
-        .join(r"Microsoft\Windows\Start Menu\Programs\Startup\Shutterpane.lnk");
-    let exe = std::env::current_exe()?;
-    let installed_engine = exe.with_file_name("repo_path.txt").is_file()
-        || exe
-            .parent()
-            .is_some_and(|d| d.join("engine").join("screen_tools.py").is_file());
-    if installed_engine && shortcut.is_file() && !crate::tray::is_running() {
+fn ensure_tray_running() -> Result<()> {
+    if !crate::tray::is_running() {
         spawn_self_detached(&["--tray".into()]).context("Start Shutterpane in the tray")?;
     }
     Ok(())
@@ -346,8 +339,8 @@ fn run_hub(
 ) -> Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([670.0, 648.0])
-            .with_min_inner_size([560.0, 500.0])
+            .with_inner_size([670.0, 692.0])
+            .with_min_inner_size([560.0, 540.0])
             .with_title("Shutterpane")
             .with_app_id("shutterpane")
             .with_icon(app_icon()),
@@ -1408,7 +1401,7 @@ fn run_render_review(
             (1240.0, 740.0, false)
         }
         "hud" => (SIDE_HUD_W, SIDE_HUD_H, false),
-        _ => (670.0, 648.0, true),
+        _ => (670.0, 692.0, true),
     };
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -1431,6 +1424,8 @@ fn run_render_review(
                 output: Some(output),
                 frames: 0,
             });
+            app.tray_status = platform::TrayHotkeyStatus::Active;
+            app.run_at_startup = true;
             match scenario.as_str() {
                 "overlay" | "text" | "palette" | "highlight" | "redact" => {
                     let desktop = build_synthetic_review_desktop(1240, 740);
@@ -1703,6 +1698,9 @@ struct ShutterpaneApp {
     pending_close: bool,
     review_mode: Option<ReviewCapture>,
     logo: Option<TextureHandle>,
+    tray_status: platform::TrayHotkeyStatus,
+    run_at_startup: bool,
+    last_tray_poll: Option<Instant>,
 }
 
 impl ShutterpaneApp {
@@ -1744,7 +1742,19 @@ impl ShutterpaneApp {
             pending_close: false,
             review_mode: None,
             logo: None,
+            tray_status: platform::tray_hotkey_status(),
+            run_at_startup: platform::is_run_at_startup_enabled(),
+            last_tray_poll: Some(Instant::now()),
         }
+    }
+
+    fn refresh_tray_status(&mut self) {
+        if self.review_mode.is_some() {
+            return;
+        }
+        self.tray_status = platform::tray_hotkey_status();
+        self.run_at_startup = platform::is_run_at_startup_enabled();
+        self.last_tray_poll = Some(Instant::now());
     }
 
     fn hide_hub(&mut self, ctx: &egui::Context) {
@@ -2352,6 +2362,132 @@ impl ShutterpaneApp {
 
                 ui.add_space(8.0);
 
+                // Background tray & Print Screen hotkey status strip.
+                Frame::new()
+                    .fill(CARD)
+                    .stroke(Stroke::new(
+                        1.0,
+                        match self.tray_status {
+                            platform::TrayHotkeyStatus::HotkeyBlocked { .. } => AMBER,
+                            _ => BORDER,
+                        },
+                    ))
+                    .corner_radius(9)
+                    .inner_margin(Margin::symmetric(12, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (dot, label) = match self.tray_status {
+                                platform::TrayHotkeyStatus::Active => {
+                                    (SAGE, "Print Screen ready · Running in tray")
+                                }
+                                platform::TrayHotkeyStatus::HotkeyBlocked {
+                                    snipping_tool_enabled: true,
+                                } => (AMBER, "Print Screen held by Snipping Tool"),
+                                platform::TrayHotkeyStatus::HotkeyBlocked {
+                                    snipping_tool_enabled: false,
+                                } => (AMBER, "Print Screen held by another app"),
+                                platform::TrayHotkeyStatus::TrayStopped => {
+                                    (MUTED, "Background tray stopped")
+                                }
+                            };
+                            let d = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover()).0;
+                            ui.painter().circle_filled(d.center(), 4.2, dot);
+                            ui.label(RichText::new(label).size(12.2).color(INK));
+
+                            match self.tray_status {
+                                platform::TrayHotkeyStatus::HotkeyBlocked { .. } => {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new("Fix Print Screen")
+                                                    .size(11.5)
+                                                    .color(ACCENT_INK)
+                                                    .strong(),
+                                            )
+                                            .fill(AMBER)
+                                            .min_size(vec2(0.0, 24.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        match platform::claim_print_screen_from_snipping_tool() {
+                                            Ok(()) => {
+                                                thread::sleep(Duration::from_millis(120));
+                                                self.refresh_tray_status();
+                                                if matches!(
+                                                    self.tray_status,
+                                                    platform::TrayHotkeyStatus::HotkeyBlocked { .. }
+                                                ) {
+                                                    self.status = StatusBanner {
+                                                        level: StatusLevel::Working,
+                                                        text: "Snipping Tool disabled. Another app still holds Print Screen.".into(),
+                                                    };
+                                                } else {
+                                                    self.status = StatusBanner {
+                                                        level: StatusLevel::Success,
+                                                        text: "Print Screen claimed and ready.".into(),
+                                                    };
+                                                }
+                                            }
+                                            Err(err) => {
+                                                self.status = StatusBanner {
+                                                    level: StatusLevel::Error,
+                                                    text: format!("Could not update Print Screen: {err}"),
+                                                };
+                                            }
+                                        }
+                                    }
+                                }
+                                platform::TrayHotkeyStatus::TrayStopped => {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Start Tray").size(11.5))
+                                                .min_size(vec2(0.0, 24.0)),
+                                        )
+                                        .clicked()
+                                    {
+                                        if let Err(err) =
+                                            spawn_self_detached(&["--tray".into()])
+                                        {
+                                            self.status = StatusBanner {
+                                                level: StatusLevel::Error,
+                                                text: format!("Could not start tray: {err}"),
+                                            };
+                                        } else {
+                                            thread::sleep(Duration::from_millis(250));
+                                            self.refresh_tray_status();
+                                        }
+                                    }
+                                }
+                                platform::TrayHotkeyStatus::Active => {}
+                            }
+
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut startup = self.run_at_startup;
+                                if ui
+                                    .checkbox(
+                                        &mut startup,
+                                        RichText::new("Start with Windows").size(12.0).color(MUTED),
+                                    )
+                                    .changed()
+                                {
+                                    match platform::set_run_at_startup(startup) {
+                                        Ok(()) => {
+                                            self.run_at_startup = startup;
+                                        }
+                                        Err(err) => {
+                                            self.status = StatusBanner {
+                                                level: StatusLevel::Error,
+                                                text: format!("Startup update failed: {err}"),
+                                            };
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    });
+
+                ui.add_space(8.0);
+
                 // Recording Surface Card.
                 Frame::new()
                     .fill(CARD)
@@ -2747,6 +2883,14 @@ impl eframe::App for ShutterpaneApp {
         self.poll_background(ctx);
         self.poll_recording(ctx);
 
+        if !self.root_hidden
+            && self
+                .last_tray_poll
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(1500))
+        {
+            self.refresh_tray_status();
+        }
+
         if self.capture_in_flight || (self.root_hidden && self.recording.is_some()) {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
@@ -2758,6 +2902,7 @@ impl eframe::App for ShutterpaneApp {
         // Tray captures can update the palette and save directory while the hub is open.
         if self.review_mode.is_none() && ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             self.settings = AppSettings::load();
+            self.refresh_tray_status();
         }
 
         // Intercept Hub window close while a live recording is running so FFmpeg/WASAPI always finalize safely.
