@@ -18,12 +18,53 @@ jobs:
           python-version: '3.12'
       - name: Install Rust stable and clippy
         run: rustup toolchain install stable --profile minimal --component clippy
-      - name: Ensure FFmpeg and Inno Setup are installed
+      - name: Set up MSYS2 UCRT64 for minimal FFmpeg build
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-libx264
+            mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-zlib
+            make
+            diffutils
+            tar
+            xz
+      - name: Cache minimal FFmpeg archive
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\shutterpane-release-cache\ffmpeg-8.1-minimal-win64-gpl-shared.zip
+          key: minimal-ffmpeg-8.1-${{ hashFiles('tools/build-minimal-ffmpeg.ps1') }}
+      - name: Build or restore minimal FFmpeg and add to PATH
         shell: pwsh
         run: |
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg -y
+          $cacheDir = Join-Path $env:TEMP 'shutterpane-release-cache'
+          New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+          $ffZip = Join-Path $cacheDir 'ffmpeg-8.1-minimal-win64-gpl-shared.zip'
+          .\tools\build-minimal-ffmpeg.ps1 -OutZip $ffZip -FfmpegVersion 8.1 -MsysRoot 'C:\msys64'
+          $minBin = Join-Path $env:RUNNER_TEMP 'minimal-ffmpeg-bin'
+          if (Test-Path -LiteralPath $minBin) { Remove-Item -LiteralPath $minBin -Recurse -Force }
+          New-Item -ItemType Directory -Path $minBin -Force | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [IO.Compression.ZipFile]::OpenRead($ffZip)
+          try {
+            foreach ($entry in $z.Entries) {
+              if (-not $entry.Name) { continue }
+              if (($entry.FullName -replace '\\', '/') -match '/bin/(ffmpeg\.exe|ffprobe\.exe|[^/]+\.dll)$') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $minBin $entry.Name), $true)
+              }
+            }
+          } finally {
+            $z.Dispose()
           }
+          $minBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
           if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y
           }

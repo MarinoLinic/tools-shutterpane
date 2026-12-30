@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import Mock
+import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import media_annotations as annotations
@@ -94,8 +95,11 @@ class AnnotationExports(unittest.TestCase):
             self.assertGreater(self.rgb(output,240,90,t)[1],220)
             self.assertLess(self.rgb(output,160,90,t)[1],100)
         self.assertGreater(self.rgb(output,160,90,1.5)[1],220)
-        tone=subprocess.run([shutil.which('ffmpeg'),'-v','error','-i',str(output),'-map','0:a:0','-f','s16le','-'],
-                            check=True,capture_output=True,timeout=20,creationflags=screen.HIDDEN).stdout
+        tone_wav = self.work / 'tone.wav'
+        subprocess.run([shutil.which('ffmpeg'),'-v','error','-n','-i',str(output),'-map','0:a:0','-f','wav',str(tone_wav)],
+                       check=True,capture_output=True,timeout=20,creationflags=screen.HIDDEN)
+        with wave.open(str(tone_wav), 'rb') as wf:
+            tone = wf.readframes(wf.getnframes())
         self.assertTrue(any(tone))
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(),before)
         muted=self.export(source,{'audio':'mute'},self.work/'muted.mp4')

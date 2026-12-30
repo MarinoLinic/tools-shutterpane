@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.4 - 2026-12-30
+
+Nearly 10x smaller self-contained distributables with zero removed features:
+
+| Artifact | 0.2.3 | 0.2.4 | Change |
+| --- | --- | --- | --- |
+| Installer (`.exe`) | 68.80 MB | 9.62 MB | -86.0% (7.15x smaller) |
+| Portable (`.zip`) | 93.31 MB | 10.35 MB | -88.9% (9.02x smaller) |
+| Unpacked total | ~229 MB | 23.19 MB | -89.9% (~9.9x smaller) |
+| `Shutterpane.exe` | 9.73 MB | 5.40 MB | -44.5% |
+| `runtime\ffmpeg\` | 197.42 MB | 8.61 MB | -95.6% (22.9x smaller) |
+| `runtime\python\` | 21.46 MB | 8.83 MB | -58.9% |
+| Git tracked tree | 8.87 MB | 2.41 MB | -72.8% |
+
+- **Direct `skrifa` + `tiny-skia` text rendering.** Removed `resvg`, `usvg`, `fontdb`, duplicate `skrifa 0.49`, `eframe`'s embedded `default_fonts`, and unused `image` `ico` feature; switched `[profile.release]` to `opt-level = "z"` and `lto = "fat"`. Added Linux system font fallback probing in `TextFont::bytes()`.
+- **Custom minimal FFmpeg 8.1 build (`tools/build-minimal-ffmpeg.ps1`).** Replaced BtbN's 197.42 MB build with an MSYS2 UCRT64 shared build (`--disable-everything --enable-small --enable-gpl --enable-libx264 --enable-libwebp --enable-zlib`) keeping SIMD assembly and every codec, demuxer, muxer, protocol, and filter used by Shutterpane and its test suite. Wired into `tools/package-release.ps1` and `.github/workflows/release.yml`, with updated `GPL-2.0-or-later`, `x264`, `libwebp`, and `zlib` notices.
+- **Trimmed embeddable Python 3.12 runtime.** Removed unused OpenSSL, SQLite, XML, GUI, networking, and stdlib packages from `runtime\python` while keeping `_ctypes.pyd`, `_decimal.pyd`, `_uuid.pyd`, and Central European encodings (`cp1250`, `cp852`). Expanded `package-release.ps1`'s stripped-`PATH` smoke test to verify `doctor`, `windows`, `audio-devices`, all 7 engine imports, `annotate` with zoom, `review`, and `chat-preview` (WebP and MP4).
+- **Deduplicated and losslessly recompressed screenshots.** Removed duplicate `docs/screenshots/` copies and `site/assets/app-icon.png`, pointed `README.md` at `site/assets/`, and losslessly recompressed all tracked PNGs (4.06 MB to 1.48 MB, verified bit-for-bit identical RGBA).
+
 ## 0.2.3 - 2026-12-30
 
 - **Native Rust WASAPI audio.** Replaced the PowerShell/C# runtime compilation path with direct Win32 COM WASAPI enumeration and capture inside `Shutterpane.exe` (`--audio-devices` and `--capture-audio`). The hub lists audio devices in-process instead of spawning Python and PowerShell, and `screen audio-devices` delegates to `Shutterpane.exe` automatically when present (keeping PowerShell with a content-hashed DLL cache as fallback).

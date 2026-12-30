@@ -9,50 +9,34 @@ use image::{
         webp::WebPEncoder,
     },
 };
-use resvg::{tiny_skia, usvg};
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{LocationRef, Size},
+    outline::{DrawSettings, OutlinePen},
+};
 use std::{
     fs::{self, File},
     io::{BufWriter, Write},
     path::Path,
-    sync::{Arc, OnceLock},
 };
 
-#[derive(Clone)]
-pub struct FontCache {
-    db: Arc<OnceLock<Arc<usvg::fontdb::Database>>>,
-    pub primary_family: String,
-}
+#[derive(Clone, Default)]
+pub struct FontCache;
 
 impl FontCache {
     pub fn load() -> Self {
-        Self {
-            db: Arc::new(OnceLock::new()),
-            primary_family: if TextFont::Segoe.bytes().is_some() { "Segoe UI" } else { "sans-serif" }.into(),
-        }
-    }
-
-    pub fn db(&self) -> Arc<usvg::fontdb::Database> {
-        Arc::clone(self.db.get_or_init(|| {
-            let mut db = usvg::fontdb::Database::new();
-            for font in TextFont::ALL {
-                if let Some(bytes) = font.bytes() {
-                    db.load_font_data(bytes.to_vec());
-                }
-            }
-            if db.is_empty() {
-                db.load_system_fonts();
-            } else {
-                db.set_sans_serif_family(&self.primary_family);
-            }
-            Arc::new(db)
-        }))
+        Self
     }
 
     pub fn apply_to_egui(&self, ctx: &egui::Context) {
         let mut defs = egui::FontDefinitions::default();
+        let mut segoe_loaded = false;
         for font in TextFont::ALL {
             let Some(bytes) = font.bytes() else { continue };
             let name = font.label().to_string();
+            if font == TextFont::Segoe {
+                segoe_loaded = true;
+            }
             defs.font_data.insert(name.clone(), egui::FontData::from_static(bytes).into());
             let family = font.id(14.0).family;
             if !defs.families.contains_key(&family) {
@@ -60,6 +44,12 @@ impl FontCache {
                 defs.families.insert(family.clone(), fallback);
             }
             defs.families.entry(family).or_default().insert(0, name);
+        }
+        if segoe_loaded {
+            let mono = defs.families.entry(egui::FontFamily::Monospace).or_default();
+            if !mono.iter().any(|n| n == TextFont::Segoe.label()) {
+                mono.push(TextFont::Segoe.label().to_string());
+            }
         }
         ctx.set_fonts(defs);
     }
@@ -206,7 +196,7 @@ fn render_annotation(
     item: &Annotation,
     ox: f32,
     oy: f32,
-    fonts: &FontCache,
+    _fonts: &FontCache,
 ) {
     match item {
         Annotation::Blur { .. } => {}
@@ -309,14 +299,13 @@ fn render_annotation(
             } else {
                 [255, 255, 255, 255]
             };
-            render_centered_svg_label(
+            render_centered_step_label(
                 pixmap,
                 cx,
                 cy,
                 &number.to_string(),
                 *radius * 1.15,
                 label_color,
-                fonts,
             );
         }
         Annotation::Text {
@@ -337,7 +326,6 @@ fn render_annotation(
                 *font_size,
                 font.available(),
                 *bg_color,
-                fonts,
             );
         }
     }
@@ -444,6 +432,15 @@ fn stroke_path(
 }
 
 fn fill_path(pixmap: &mut tiny_skia::PixmapMut, path: &tiny_skia::Path, color: [u8; 4]) {
+    fill_path_transformed(pixmap, path, color, tiny_skia::Transform::identity());
+}
+
+fn fill_path_transformed(
+    pixmap: &mut tiny_skia::PixmapMut,
+    path: &tiny_skia::Path,
+    color: [u8; 4],
+    transform: tiny_skia::Transform,
+) {
     let mut paint = tiny_skia::Paint::default();
     paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
     paint.anti_alias = true;
@@ -451,12 +448,97 @@ fn fill_path(pixmap: &mut tiny_skia::PixmapMut, path: &tiny_skia::Path, color: [
         path,
         &paint,
         tiny_skia::FillRule::Winding,
-        tiny_skia::Transform::identity(),
+        transform,
         None,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+struct TinySkiaPen<'a> {
+    pb: &'a mut tiny_skia::PathBuilder,
+    origin_x: f32,
+    baseline_y: f32,
+}
+
+impl OutlinePen for TinySkiaPen<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.pb.move_to(self.origin_x + x, self.baseline_y - y);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.pb.line_to(self.origin_x + x, self.baseline_y - y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        self.pb.quad_to(
+            self.origin_x + cx0,
+            self.baseline_y - cy0,
+            self.origin_x + x,
+            self.baseline_y - y,
+        );
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.pb.cubic_to(
+            self.origin_x + cx0,
+            self.baseline_y - cy0,
+            self.origin_x + cx1,
+            self.baseline_y - cy1,
+            self.origin_x + x,
+            self.baseline_y - y,
+        );
+    }
+
+    fn close(&mut self) {
+        self.pb.close();
+    }
+}
+
+fn outline_text_line(
+    line: &str,
+    font: TextFont,
+    font_size: f32,
+    baseline_y: f32,
+) -> Option<(tiny_skia::Path, tiny_skia::Rect)> {
+    let primary = font.available().bytes().and_then(|b| FontRef::new(b).ok());
+    let fallback = TextFont::Segoe.bytes().and_then(|b| FontRef::new(b).ok());
+    if primary.is_none() && fallback.is_none() {
+        return None;
+    }
+    let size = Size::new(font_size);
+    let location = LocationRef::default();
+    let mut pb = tiny_skia::PathBuilder::new();
+    let mut pen_x = 0.0_f32;
+    for ch in line.chars() {
+        let resolved = primary
+            .as_ref()
+            .and_then(|f| f.charmap().map(ch).map(|gid| (f, gid)))
+            .or_else(|| {
+                fallback
+                    .as_ref()
+                    .and_then(|f| f.charmap().map(ch).map(|gid| (f, gid)))
+            });
+        let Some((face, gid)) = resolved else {
+            pen_x += font_size * 0.6;
+            continue;
+        };
+        if let Some(glyph) = face.outline_glyphs().get(gid) {
+            let mut pen = TinySkiaPen {
+                pb: &mut pb,
+                origin_x: pen_x,
+                baseline_y,
+            };
+            let _ = glyph.draw(DrawSettings::unhinted(size, location), &mut pen);
+        }
+        pen_x += face
+            .glyph_metrics(size, location)
+            .advance_width(gid)
+            .unwrap_or(font_size * 0.6);
+    }
+    let path = pb.finish()?;
+    let bounds = path.bounds();
+    Some((path, bounds))
+}
+
 fn render_text_annotation(
     pixmap: &mut tiny_skia::PixmapMut,
     pos: [f32; 2],
@@ -465,94 +547,55 @@ fn render_text_annotation(
     font_size: f32,
     font: TextFont,
     bg_color: Option<[u8; 4]>,
-    fonts: &FontCache,
 ) {
     if layout.lines.iter().all(|l| l.trim().is_empty()) {
         return;
     }
-    let width = pixmap.width().max(1);
-    let height = pixmap.height().max(1);
-    let hex_color = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
-    let opacity = (color[3] as f32) / 255.0;
-    let family = match font {
-        TextFont::Segoe | TextFont::Bold => &fonts.primary_family,
-        _ => font.label(),
-    };
-    let weight = if font == TextFont::Bold { 700 } else { 400 };
-    let mut rows = String::new();
-    for (idx, line) in layout.lines.iter().enumerate() {
-        let y = idx as f32 * layout.line_height;
-        let escaped = escape_xml(line.trim_end());
-        rows.push_str(&format!(
-            r#"<text x="0" y="{y:.2}" xml:space="preserve">{escaped}</text>"#
-        ));
-    }
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"
-        font-family="{family}, sans-serif" font-size="{font_size:.2}" font-weight="{weight}"
-        fill="{hex_color}" fill-opacity="{opacity:.3}">{rows}</svg>"##,
-        family = escape_xml(family),
-    );
-    let mut opt = usvg::Options {
-        font_family: fonts.primary_family.clone(),
-        fontdb: fonts.db(),
-        ..Default::default()
-    };
-    opt.font_size = font_size;
-    let Ok(tree) = usvg::Tree::from_str(&svg, &opt) else {
-        return;
-    };
     let (min, max) = layout.bounds(pos);
-    if let Some(bg) = bg_color && bg[3] > 0
+    if let Some(bg) = bg_color
+        && bg[3] > 0
         && let Some(rect) = tiny_skia::Rect::from_ltrb(min[0], min[1], max[0], max[1])
     {
         fill_path(pixmap, &rounded_rect_path(rect, 6.0), bg);
     }
 
-    // SVG's text box includes font leading. Center each row by its actual
-    // outlines, then translate the rows together to keep baseline spacing.
-    let rows: Vec<_> = tree.root().children().iter().filter_map(|node| {
-        let usvg::Node::Text(text) = node else { return None };
-        Some((node, text.flattened().abs_bounding_box()?, node.abs_layer_bounding_box()?))
-    }).collect();
-    let top = rows.iter().map(|(_, ink, _)| ink.top()).fold(f32::INFINITY, f32::min);
-    let bottom = rows.iter().map(|(_, ink, _)| ink.bottom()).fold(f32::NEG_INFINITY, f32::max);
-    for (node, ink, layer) in rows {
-        // render_node positions the layer's top-left corner at the origin.
-        let dx = layer.x() + (min[0] + max[0] - ink.left() - ink.right()) * 0.5;
-        let dy = layer.y() + (min[1] + max[1] - top - bottom) * 0.5;
-        resvg::render_node(node, tiny_skia::Transform::from_translate(dx, dy), pixmap);
+    // Center each row horizontally by its actual glyph outlines, then translate
+    // all rows together vertically to preserve baseline spacing.
+    let rows: Vec<_> = layout
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            outline_text_line(line.trim_end(), font, font_size, idx as f32 * layout.line_height)
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let top = rows.iter().map(|(_, ink)| ink.top()).fold(f32::INFINITY, f32::min);
+    let bottom = rows.iter().map(|(_, ink)| ink.bottom()).fold(f32::NEG_INFINITY, f32::max);
+    let dy = (min[1] + max[1] - top - bottom) * 0.5;
+    for (path, ink) in rows {
+        let dx = (min[0] + max[0] - ink.left() - ink.right()) * 0.5;
+        fill_path_transformed(pixmap, &path, color, tiny_skia::Transform::from_translate(dx, dy));
     }
 }
 
-fn render_centered_svg_label(
+fn render_centered_step_label(
     pixmap: &mut tiny_skia::PixmapMut,
     cx: f32,
     cy: f32,
     label: &str,
     font_size: f32,
     color: [u8; 4],
-    fonts: &FontCache,
 ) {
-    let width = pixmap.width().max(1);
-    let height = pixmap.height().max(1);
-    let hex_color = format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]);
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}">
-<text x="{cx:.2}" y="{baseline:.2}" text-anchor="middle" font-family="{family}, sans-serif" font-size="{font_size:.2}" font-weight="700" fill="{hex_color}">{text}</text>
-</svg>"##,
-        baseline = cy + font_size * 0.36,
-        family = escape_xml(&fonts.primary_family),
-        text = escape_xml(label),
-    );
-    let opt = usvg::Options {
-        font_family: fonts.primary_family.clone(),
-        fontdb: fonts.db(),
-        ..Default::default()
+    let Some((path, ink)) = outline_text_line(label, TextFont::Bold.available(), font_size, 0.0)
+    else {
+        return;
     };
-    if let Ok(tree) = usvg::Tree::from_str(&svg, &opt) {
-        resvg::render(&tree, tiny_skia::Transform::identity(), pixmap);
-    }
+    let dx = cx - (ink.left() + ink.right()) * 0.5;
+    let dy = cy - (ink.top() + ink.bottom()) * 0.5;
+    fill_path_transformed(pixmap, &path, color, tiny_skia::Transform::from_translate(dx, dy));
 }
 
 fn rounded_rect_path(rect: tiny_skia::Rect, radius: f32) -> tiny_skia::Path {
@@ -578,21 +621,6 @@ fn rounded_rect_path(rect: tiny_skia::Rect, radius: f32) -> tiny_skia::Path {
     pb.close();
     pb.finish()
         .unwrap_or_else(|| tiny_skia::PathBuilder::from_rect(rect))
-}
-
-fn escape_xml(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn unpremultiply_in_place(rgba: &mut [u8]) {

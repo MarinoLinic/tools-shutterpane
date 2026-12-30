@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-Setup-0.2.3-x64.exe"><strong>Download Installer (.exe)</strong></a>
-  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-0.2.3-windows-x64.zip">Portable ZIP</a>
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-Setup-0.2.4-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-0.2.4-windows-x64.zip">Portable ZIP</a>
   · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
   · <a href="docs/GUIDE.md">User Guide</a>
   · <a href="AI_USAGE.md">CLI Docs</a>
@@ -24,9 +24,11 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-26303d" alt="Windows 10/11 x64">
 </p>
 
-![Shutterpane showcase: region capture, live recording markup, and desktop hub](docs/screenshots/shutterpane-showcase.png)
+![Shutterpane showcase: region capture, live recording markup, and desktop hub](site/assets/shutterpane-showcase.png)
 
-**[New in 0.2.3](CHANGELOG.md):** Faster across the board: native Rust WASAPI audio enumeration and capture (replacing PowerShell/csc startup), warm tray reuse when capturing from the hub, reusable GDI capture buffers with 64-bit BGRA/RGBA swizzle, zero-clone fast lossless PNG saving, incremental live-drawing pixmap reuse, adaptive recording startup (2.5x faster), and single-pass video-only finalize with zero-copy atomic publish.
+**[New in 0.2.4](CHANGELOG.md):** Nearly 10x smaller self-contained install with no lost features: installer `68.80 MB -> 9.62 MB`, portable ZIP `93.31 MB -> 10.35 MB`, unpacked app `~229 MB -> 23.19 MB` (`Shutterpane.exe` `9.73 MB -> 5.40 MB` via direct `skrifa`/`tiny-skia` rendering, `opt-level = "z"`, and `lto = "fat"`; custom minimal UCRT64 FFmpeg 8.1 `197.42 MB -> 8.61 MB`; trimmed embeddable Python 3.12 `21.46 MB -> 8.83 MB`). Tracked repo size also dropped `8.87 MB -> 2.41 MB` by removing duplicate PNGs and losslessly recompressing screenshots.
+
+**[0.2.3](CHANGELOG.md):** Faster across the board: native Rust WASAPI audio enumeration and capture (replacing PowerShell/csc startup), warm tray reuse when capturing from the hub, reusable GDI capture buffers with 64-bit BGRA/RGBA swizzle, zero-clone fast lossless PNG saving, incremental live-drawing pixmap reuse, adaptive recording startup (2.5x faster), and single-pass video-only finalize with zero-copy atomic publish.
 
 **[0.2.2](CHANGELOG.md):** Independent **Mic** and **System** audio toggle pills in the hub, screenshot overlay, and area-record bar, active WASAPI microphone and playback device pickers in the hub (plus `screen audio-devices`, `--mic-device`, and `--system-device`), and a live microphone mute button (`Ctrl+Shift+M`) on the recording HUD.
 
@@ -38,28 +40,28 @@
 
 | | |
 | --- | --- |
-| [![Shutterpane capture overlay with markup tools and selection actions](docs/screenshots/shutterpane-overlay.png)](docs/screenshots/shutterpane-overlay.png) | [![Shutterpane live recording markup with excluded side rail](docs/screenshots/shutterpane-live-recording.png)](docs/screenshots/shutterpane-live-recording.png) |
+| [![Shutterpane capture overlay with markup tools and selection actions](site/assets/screenshots/shutterpane-overlay.png)](site/assets/screenshots/shutterpane-overlay.png) | [![Shutterpane live recording markup with excluded side rail](site/assets/screenshots/shutterpane-live-recording.png)](site/assets/screenshots/shutterpane-live-recording.png) |
 | **Screenshot markup.** Press **Print Screen**, drag a box, resize with eight handles, and annotate with arrows, freehand pen, shapes, highlights, numbered steps, and styled text labels. Export 1:1 lossless PNGs with `Ctrl+S` or copy with `Ctrl+C`. | **Live recording annotations.** Toggle Draw mode with **`Ctrl+Shift+D`** or click any tool on the side rail. Marks appear live in the MP4 while the rail, drawers, and draw border stay excluded from capture. Press **`Esc`** to pass clicks back to your apps. |
-| [![Shutterpane desktop hub](docs/screenshots/shutterpane-hub.png)](docs/screenshots/shutterpane-hub.png) | [![Shutterpane redaction tool](docs/screenshots/shutterpane-redact.png)](docs/screenshots/shutterpane-redact.png) |
+| [![Shutterpane desktop hub](site/assets/screenshots/shutterpane-hub.png)](site/assets/screenshots/shutterpane-hub.png) | [![Shutterpane redaction tool](site/assets/screenshots/shutterpane-redact.png)](site/assets/screenshots/shutterpane-redact.png) |
 | **Recoverable MP4 recording.** Capture an area, primary display, or window at 15, 24, 30, or 60 fps. Toggle **Mic** and **System** independently, pick specific WASAPI input/output devices, mute the mic live with **`Ctrl+Shift+M`**, and salvage interrupted sessions from `.screen-work` fragments. | **Redaction and pinned captures.** In screenshots, **Noise** and **Solid** replace covered source pixels (`Mosaic` is visual only). Press **`Ctrl+P`** to pin any selection above other windows and zoom with the scroll wheel. |
 
 Saved screenshots and recordings also share `screen annotate` for crops, timed marks, and point-focused camera zoom:
 
 | Before | With point-focused zoom |
 | --- | --- |
-| [![Full frame before annotations](docs/screenshots/annotation-before.png)](docs/screenshots/annotation-before.png) | [![Annotated frame during point-focused zoom](docs/screenshots/annotation-zoom.png)](docs/screenshots/annotation-zoom.png) |
+| [![Full frame before annotations](site/assets/screenshots/annotation-before.png)](site/assets/screenshots/annotation-before.png) | [![Annotated frame during point-focused zoom](site/assets/screenshots/annotation-zoom.png)](site/assets/screenshots/annotation-zoom.png) |
 
 ## Installation
 
 Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
 
-- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-Setup-0.2.3-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
-- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-0.2.3-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-Setup-0.2.4-x64.exe)** (9.62 MB) installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-0.2.4-windows-x64.zip)** (10.35 MB) runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
 
-The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/SHA256SUMS.txt):
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash .\Shutterpane-Setup-0.2.3-x64.exe -Algorithm SHA256
+Get-FileHash .\Shutterpane-Setup-0.2.4-x64.exe -Algorithm SHA256
 ```
 
 If another app holds **Print Screen**, Shutterpane shows a tray warning and a **Fix Print Screen** button in the hub (or right-click the tray icon).
@@ -97,7 +99,7 @@ Window recording uses the compact horizontal Stop pill because `gdigrab` window 
 
 ## Under the hood
 
-- **Shared vector renderer.** Screenshot export composites 1:1 RGBA crops directly with `resvg` and `tiny-skia`. Live recording renders the same vector primitives onto a transparent premultiplied BGRA Win32 layered window (`UpdateLayeredWindow`) captured directly by FFmpeg.
+- **Shared vector renderer.** Screenshot export composites 1:1 RGBA crops directly with `skrifa` and `tiny-skia`. Live recording renders the same vector primitives onto a transparent premultiplied BGRA Win32 layered window (`UpdateLayeredWindow`) captured directly by FFmpeg.
 - **Excluded capture chrome.** The recording side rail, color/style drawers, and active draw-mode border apply `WDA_EXCLUDEFROMCAPTURE` so controls stay out of the recorded MP4.
 - **Shared recording and recovery engine.** Both the Rust desktop app and `screen` CLI drive one Python pipeline (`screen_tools.py`, `recording_recovery.py`, `recording_audio.py`) over `record-bridge`. Recordings write fragmented MP4 segments and PCM WAVs and verify streams with FFprobe and a full decode before publication.
 - **Local-only privacy.** No telemetry, no network listeners, no cloud uploads. Preferences live in `%LOCALAPPDATA%\Shutterpane\settings.json`. Read [PRIVACY.md](PRIVACY.md) for details.
@@ -138,4 +140,4 @@ See [VERIFICATION.md](VERIFICATION.md) for live Windows capture verification and
 
 ## License and third-party notices
 
-Shutterpane source code and icon use the [MITNC-1.0](LICENSE) license. Release bundles also include Python 3.12.10 (`PSF-2.0`), FFmpeg 8.1 (`GPL-3.0-or-later`), and Rust dependency notices in `THIRD_PARTY_NOTICES.txt`.
+Shutterpane source code and icon use the [MITNC-1.0](LICENSE) license. Release bundles also include Python 3.12.10 (`PSF-2.0`), FFmpeg 8.1 (`GPL-2.0-or-later`, with x264, libwebp, and zlib), and Rust dependency notices in `THIRD_PARTY_NOTICES.txt`.

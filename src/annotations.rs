@@ -623,14 +623,66 @@ impl TextFont {
         use std::sync::OnceLock;
         static FONTS: [OnceLock<Option<Vec<u8>>>; 4] = [const { OnceLock::new() }; 4];
         FONTS[self as usize].get_or_init(|| {
-            let file = match self {
-                Self::Segoe => "segoeui.ttf",
-                Self::Bold => "segoeuib.ttf",
-                Self::Georgia => "georgia.ttf",
-                Self::Consolas => "consola.ttf",
-            };
-            let root = std::path::PathBuf::from(std::env::var_os("WINDIR")?);
-            std::fs::read(root.join("Fonts").join(file)).ok()
+            #[cfg(windows)]
+            {
+                let file = match self {
+                    Self::Segoe => "segoeui.ttf",
+                    Self::Bold => "segoeuib.ttf",
+                    Self::Georgia => "georgia.ttf",
+                    Self::Consolas => "consola.ttf",
+                };
+                let root = std::path::PathBuf::from(std::env::var_os("WINDIR")?);
+                std::fs::read(root.join("Fonts").join(file)).ok()
+            }
+            #[cfg(not(windows))]
+            {
+                let candidates: &[&str] = match self {
+                    Self::Segoe => &[
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                    ],
+                    Self::Bold => &[
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+                    ],
+                    Self::Georgia => &[
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf",
+                    ],
+                    Self::Consolas => &[
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+                    ],
+                };
+                for path in candidates {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        return Some(bytes);
+                    }
+                }
+                fn find_first_ttf(dir: &std::path::Path, depth: u8) -> Option<std::path::PathBuf> {
+                    if depth == 0 {
+                        return None;
+                    }
+                    let entries = std::fs::read_dir(dir).ok()?;
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.is_dir() {
+                            if let Some(found) = find_first_ttf(&path, depth - 1) {
+                                return Some(found);
+                            }
+                        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ttf")) {
+                            return Some(path);
+                        }
+                    }
+                    None
+                }
+                let fallback = find_first_ttf(std::path::Path::new("/usr/share/fonts"), 4)?;
+                std::fs::read(fallback).ok()
+            }
         }).as_deref()
     }
 

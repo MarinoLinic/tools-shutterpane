@@ -8,7 +8,6 @@ target/
 dist/
 *.mp4
 *.png
-!docs/screenshots/*.png
 !assets/app-icon.png
 !site/assets/*.png
 !site/assets/screenshots/*.png
