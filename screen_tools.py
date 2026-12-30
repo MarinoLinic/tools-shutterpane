@@ -324,7 +324,16 @@ class Recorder:
             self.stop()
             raise
 
-        time.sleep(0.5)
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                break
+            try:
+                if self.video_output.stat().st_size > 0:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.02)
         if self.process.poll() not in (None, 0):
             _, details = self.stop()
             raise RuntimeError(details or "FFmpeg exited before recording could start.")
@@ -531,7 +540,7 @@ def run_record_bridge(args: argparse.Namespace) -> int:
         )
         watcher = threading.Thread(target=watch_stdin, name="bridge-stdin", daemon=True)
         watcher.start()
-        while recorder.running and not stop_event.wait(0.25):
+        while recorder.running and not stop_event.wait(0.1):
             elapsed = time.monotonic() - recorder.started_at if recorder.started_at is not None else 0.0
             try:
                 fragments = recorder.written_progress()["completed_fragments"]

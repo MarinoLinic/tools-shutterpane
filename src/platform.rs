@@ -90,35 +90,6 @@ mod imp {
         }
     }
 
-    struct MemDc(HDC);
-    impl Drop for MemDc {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    DeleteDC(self.0);
-                }
-            }
-        }
-    }
-
-    struct BitmapGuard {
-        dc: HDC,
-        prev: HGDIOBJ,
-        bmp: HBITMAP,
-    }
-    impl Drop for BitmapGuard {
-        fn drop(&mut self) {
-            unsafe {
-                if !self.dc.is_null() && !self.prev.is_null() {
-                    SelectObject(self.dc, self.prev);
-                }
-                if !self.bmp.is_null() {
-                    DeleteObject(self.bmp);
-                }
-            }
-        }
-    }
-
     pub fn enable_dpi_awareness() {
         unsafe {
             if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
@@ -155,6 +126,119 @@ mod imp {
         }
     }
 
+    struct DesktopDibCache {
+        dc: HDC,
+        bmp: HBITMAP,
+        prev: HGDIOBJ,
+        bits: *mut u8,
+        width: u32,
+        height: u32,
+    }
+
+    impl DesktopDibCache {
+        fn ensure(&mut self, screen_dc: HDC, w: u32, h: u32) -> Result<(*mut u8, usize)> {
+            if self.width != w || self.height != h || self.dc.is_null() || self.bmp.is_null() || self.bits.is_null() {
+                self.release();
+                let mem_dc = unsafe { CreateCompatibleDC(screen_dc) };
+                if mem_dc.is_null() {
+                    bail!("Could not create compatible GDI memory DC.");
+                }
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w as i32,
+                        biHeight: -(h as i32), // Top-down scanlines.
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut bits: *mut c_void = ptr::null_mut();
+                let bmp = unsafe {
+                    CreateDIBSection(screen_dc, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
+                };
+                if bmp.is_null() || bits.is_null() {
+                    unsafe { DeleteDC(mem_dc) };
+                    bail!("CreateDIBSection failed while capturing desktop.");
+                }
+                let prev = unsafe { SelectObject(mem_dc, bmp) };
+                self.dc = mem_dc;
+                self.bmp = bmp;
+                self.prev = prev;
+                self.bits = bits as *mut u8;
+                self.width = w;
+                self.height = h;
+            }
+            let byte_len = (w as usize)
+                .checked_mul(h as usize)
+                .and_then(|px| px.checked_mul(4))
+                .context("Desktop capture buffer overflow.")?;
+            Ok((self.bits, byte_len))
+        }
+
+        fn release(&mut self) {
+            unsafe {
+                if !self.dc.is_null() && !self.prev.is_null() {
+                    SelectObject(self.dc, self.prev);
+                }
+                if !self.bmp.is_null() {
+                    DeleteObject(self.bmp);
+                }
+                if !self.dc.is_null() {
+                    DeleteDC(self.dc);
+                }
+            }
+            self.dc = ptr::null_mut();
+            self.bmp = ptr::null_mut();
+            self.prev = ptr::null_mut();
+            self.bits = ptr::null_mut();
+            self.width = 0;
+            self.height = 0;
+        }
+    }
+
+    impl Drop for DesktopDibCache {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    thread_local! {
+        static DESKTOP_DIB_CACHE: std::cell::RefCell<DesktopDibCache> =
+            const { std::cell::RefCell::new(DesktopDibCache {
+                dc: ptr::null_mut(),
+                bmp: ptr::null_mut(),
+                prev: ptr::null_mut(),
+                bits: ptr::null_mut(),
+                width: 0,
+                height: 0,
+            }) };
+    }
+
+    #[inline]
+    fn swizzle_bgra_to_opaque_rgba(src: &[u8], dst: &mut [u8]) {
+        let (src_pairs, src_rem) = src.as_chunks::<8>();
+        let (dst_pairs, dst_rem) = dst.as_chunks_mut::<8>();
+        for (s, d) in src_pairs.iter().zip(dst_pairs.iter_mut()) {
+            let v = u64::from_ne_bytes(*s);
+            let out = (v & 0x0000_FF00_0000_FF00)
+                | ((v & 0x00FF_0000_00FF_0000) >> 16)
+                | ((v & 0x0000_00FF_0000_00FF) << 16)
+                | 0xFF00_0000_FF00_0000;
+            d.copy_from_slice(&out.to_ne_bytes());
+        }
+        for (s, d) in src_rem.as_chunks::<4>().0.iter().zip(dst_rem.as_chunks_mut::<4>().0.iter_mut()) {
+            let v = u32::from_ne_bytes(*s);
+            let out = (v & 0x0000_FF00)
+                | ((v & 0x00FF_0000) >> 16)
+                | ((v & 0x0000_00FF) << 16)
+                | 0xFF00_0000;
+            d.copy_from_slice(&out.to_ne_bytes());
+        }
+    }
+
     pub fn capture_virtual_desktop() -> Result<CapturedDesktop> {
         enable_dpi_awareness();
         let (vx, vy, vw, vh) = virtual_screen_rect();
@@ -165,70 +249,32 @@ mod imp {
         if screen_dc.0.is_null() {
             bail!("Could not acquire Windows screen DC.");
         }
-        let mem_dc = MemDc(unsafe { CreateCompatibleDC(screen_dc.0) });
-        if mem_dc.0.is_null() {
-            bail!("Could not create compatible GDI memory DC.");
-        }
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: vw as i32,
-                biHeight: -(vh as i32), // Top-down scanlines.
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = ptr::null_mut();
-        let bmp = unsafe {
-            CreateDIBSection(screen_dc.0, &info, DIB_RGB_COLORS, &mut bits, ptr::null_mut(), 0)
-        };
-        if bmp.is_null() || bits.is_null() {
-            bail!("CreateDIBSection failed while capturing desktop.");
-        }
-        let prev = unsafe { SelectObject(mem_dc.0, bmp) };
-        let _guard = BitmapGuard {
-            dc: mem_dc.0,
-            prev,
-            bmp,
-        };
-        let ok = unsafe {
-            BitBlt(
-                mem_dc.0,
-                0,
-                0,
-                vw as i32,
-                vh as i32,
-                screen_dc.0,
-                vx,
-                vy,
-                SRCCOPY | CAPTUREBLT,
-            )
-        };
-        if ok == 0 {
-            bail!("BitBlt failed while capturing desktop.");
-        }
-        let byte_len = (vw as usize)
-            .checked_mul(vh as usize)
-            .and_then(|px| px.checked_mul(4))
-            .context("Desktop capture buffer overflow.")?;
-        // Finish the GDI write before accessing the pixels of the selected DIB.
-        unsafe { GdiFlush() };
-        let raw = unsafe { std::slice::from_raw_parts(bits as *const u8, byte_len) };
-        let mut rgba = vec![0u8; byte_len];
-        for (src, dst) in raw
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(rgba.as_chunks_mut::<4>().0.iter_mut())
-        {
-            let px = u32::from_ne_bytes([src[0], src[1], src[2], src[3]]);
-            let swizzled =
-                (px & 0x0000_FF00) | ((px & 0x0000_00FF) << 16) | ((px >> 16) & 0xFF) | 0xFF00_0000;
-            dst.copy_from_slice(&swizzled.to_ne_bytes());
-        }
+        let rgba = DESKTOP_DIB_CACHE.with(|cell| -> Result<Vec<u8>> {
+            let mut cache = cell.borrow_mut();
+            let (bits, byte_len) = cache.ensure(screen_dc.0, vw, vh)?;
+            let ok = unsafe {
+                BitBlt(
+                    cache.dc,
+                    0,
+                    0,
+                    vw as i32,
+                    vh as i32,
+                    screen_dc.0,
+                    vx,
+                    vy,
+                    SRCCOPY | CAPTUREBLT,
+                )
+            };
+            if ok == 0 {
+                bail!("BitBlt failed while capturing desktop.");
+            }
+            // Finish the GDI write before accessing the pixels of the selected DIB.
+            unsafe { GdiFlush() };
+            let raw = unsafe { std::slice::from_raw_parts(bits as *const u8, byte_len) };
+            let mut rgba = vec![0u8; byte_len];
+            swizzle_bgra_to_opaque_rgba(raw, &mut rgba);
+            Ok(rgba)
+        })?;
         let pixels = RgbaImage::from_raw(vw, vh, rgba)
             .context("Constructing RgbaImage from GDI DIB failed.")?;
         Ok(CapturedDesktop {
@@ -509,6 +555,7 @@ mod imp {
     const SNIP_VALUE: &str = "PrintScreenKeyForSnippingEnabled";
     pub(crate) const WM_APP_RECLAIM_HOTKEY: u32 = 0x0400 + 2; // WM_USER + 2
     pub(crate) const WM_APP_QUERY_HOTKEY: u32 = 0x0400 + 3; // WM_USER + 3
+    pub(crate) const WM_APP_HUB_CAPTURE: u32 = 0x0400 + 4; // WM_USER + 4
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -673,6 +720,23 @@ mod imp {
         }
     }
 
+    pub fn request_tray_hub_capture() -> bool {
+        let cls = wide("ShutterpaneTrayWindowClass");
+        let title = wide("Shutterpane Tray");
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), title.as_ptr());
+            if hwnd.is_null() {
+                return false;
+            }
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                hwnd,
+                WM_APP_HUB_CAPTURE,
+                0,
+                0,
+            ) != 0
+        }
+    }
+
     pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
         let cls = wide("ShutterpaneTrayWindowClass");
@@ -795,6 +859,10 @@ mod imp {
 
     pub fn notify_tray_reclaim_hotkey() {}
 
+    pub fn request_tray_hub_capture() -> bool {
+        false
+    }
+
     pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
         super::TrayHotkeyStatus::TrayStopped
     }
@@ -805,6 +873,7 @@ pub use imp::{
     enable_dpi_awareness, exclude_window_from_capture_by_title, hide_window_by_title,
     is_run_at_startup_enabled, is_snipping_tool_claiming_print_screen, is_window_visible_by_title,
     notify_tray_reclaim_hotkey, open_path, pin_fullscreen_overlay_window, primary_screen_rect,
-    reveal_in_explorer, set_run_at_startup, show_window_by_title, system_dpi_scale,
-    tray_hotkey_status, virtual_screen_rect, visible_window_titles, wake_hidden_overlay_window,
+    request_tray_hub_capture, reveal_in_explorer, set_run_at_startup, show_window_by_title,
+    system_dpi_scale, tray_hotkey_status, virtual_screen_rect, visible_window_titles,
+    wake_hidden_overlay_window,
 };

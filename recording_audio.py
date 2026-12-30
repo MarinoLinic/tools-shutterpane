@@ -11,10 +11,24 @@ HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 AUDIO_CHOICES = ('none', 'microphone', 'system', 'both')
 
 
-def list_audio_devices() -> dict:
-    """List active Windows capture microphones and playback outputs via WASAPI."""
-    if os.name != 'nt':
-        raise RuntimeError('Audio device listing requires Windows.')
+def _shutterpane_exe() -> Path | None:
+    candidates = []
+    override = os.environ.get('SHUTTERPANE_EXE')
+    if override:
+        candidates.append(Path(override).expanduser())
+    app_dir = Path(__file__).resolve().parent
+    candidates.append(app_dir.parent / 'Shutterpane.exe')
+    candidates.append(app_dir / 'Shutterpane.exe')
+    local_app_data = os.environ.get('LOCALAPPDATA')
+    if local_app_data:
+        candidates.append(Path(local_app_data) / 'Programs' / 'Shutterpane' / 'Shutterpane.exe')
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _list_audio_devices_powershell() -> dict:
     powershell = shutil.which('powershell')
     if not powershell:
         raise RuntimeError('Windows PowerShell is required to list WASAPI audio devices.')
@@ -44,6 +58,34 @@ def list_audio_devices() -> dict:
     }
 
 
+def list_audio_devices() -> dict:
+    """List active Windows capture microphones and playback outputs via WASAPI."""
+    if os.name != 'nt':
+        raise RuntimeError('Audio device listing requires Windows.')
+    exe = _shutterpane_exe()
+    if exe is not None:
+        try:
+            result = subprocess.run(
+                [str(exe), '--audio-devices'],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding='utf-8',
+                errors='replace',
+                timeout=10,
+                creationflags=HIDDEN,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                data = json.loads(result.stdout)
+                if isinstance(data, dict) and 'microphones' in data and 'outputs' in data:
+                    return {
+                        'microphones': list(data.get('microphones', [])),
+                        'outputs': list(data.get('outputs', [])),
+                    }
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return _list_audio_devices_powershell()
+
+
 class AudioCapture:
     def __init__(self, work: Path, mode: str, duration=None, mic_device=None, system_device=None):
         self.work, self.mode = work, mode
@@ -53,12 +95,24 @@ class AudioCapture:
         self.mic_device = mic_device or None
         self.system_device = system_device or None
 
-    def prepare(self):
+    def _build_capture_command(self):
+        exe = _shutterpane_exe()
+        if exe is not None:
+            command = [
+                str(exe), '--capture-audio',
+                '--work', str(self.work),
+                '--mode', self.mode,
+                '--owner', str(os.getpid()),
+                '--duration', str(self.duration or 0),
+            ]
+            if self.mic_device:
+                command += ['--mic-device', self.mic_device]
+            if self.system_device:
+                command += ['--system-device', self.system_device]
+            return command
         powershell = shutil.which('powershell')
         if not powershell:
             raise RuntimeError('Windows PowerShell is required for optional WASAPI audio.')
-        self.work.mkdir(exist_ok=False)
-        self.log = (self.work / 'audio.log').open('wb')
         command = [powershell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                    '-File', str(Path(__file__).with_name('capture_audio.ps1')),
                    '-Work', str(self.work), '-Mode', self.mode, '-Owner', str(os.getpid()),
@@ -67,6 +121,12 @@ class AudioCapture:
             command += ['-MicDevice', self.mic_device]
         if self.system_device:
             command += ['-SystemDevice', self.system_device]
+        return command
+
+    def prepare(self):
+        command = self._build_capture_command()
+        self.work.mkdir(exist_ok=False)
+        self.log = (self.work / 'audio.log').open('wb')
         try:
             self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=self.log,
                                             stderr=self.log, creationflags=HIDDEN)

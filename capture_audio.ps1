@@ -9,7 +9,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 try {
-    Add-Type -Path (Join-Path $PSScriptRoot 'wasapi_capture.cs')
+    $csPath = Join-Path $PSScriptRoot 'wasapi_capture.cs'
+    $cacheDir = Join-Path $env:LOCALAPPDATA 'Shutterpane\cache'
+    $hash = (Get-FileHash -LiteralPath $csPath -Algorithm SHA256).Hash.Substring(0, 16).ToLowerInvariant()
+    $dllPath = Join-Path $cacheDir "wasapi_capture-$hash.dll"
+    if (-not (Test-Path -LiteralPath $dllPath -PathType Leaf)) {
+        New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+        $tmpDll = Join-Path $cacheDir "wasapi_capture-$hash-$PID.dll"
+        Add-Type -Path $csPath -OutputAssembly $tmpDll
+        Move-Item -LiteralPath $tmpDll -Destination $dllPath -Force
+    }
+    [void][Reflection.Assembly]::LoadFile($dllPath)
     if ($ListDevices) {
         [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         [Console]::Out.WriteLine([ScreenAudio.Capture]::ListDevicesJson())

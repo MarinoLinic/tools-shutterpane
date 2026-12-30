@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-Setup-0.2.2-x64.exe"><strong>Download Installer (.exe)</strong></a>
-  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-0.2.2-windows-x64.zip">Portable ZIP</a>
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-Setup-0.2.3-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-0.2.3-windows-x64.zip">Portable ZIP</a>
   · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
   · <a href="docs/GUIDE.md">User Guide</a>
   · <a href="AI_USAGE.md">CLI Docs</a>
@@ -26,7 +26,9 @@
 
 ![Shutterpane showcase: region capture, live recording markup, and desktop hub](docs/screenshots/shutterpane-showcase.png)
 
-**[New in 0.2.2](CHANGELOG.md):** Independent **Mic** and **System** audio toggle pills in the hub, screenshot overlay, and area-record bar, active WASAPI microphone and playback device pickers in the hub (plus `screen audio-devices`, `--mic-device`, and `--system-device`), and a live microphone mute button (`Ctrl+Shift+M`) on the recording HUD.
+**[New in 0.2.3](CHANGELOG.md):** Faster across the board: native Rust WASAPI audio enumeration and capture (replacing PowerShell/csc startup), warm tray reuse when capturing from the hub, reusable GDI capture buffers with 64-bit BGRA/RGBA swizzle, zero-clone fast lossless PNG saving, incremental live-drawing pixmap reuse, adaptive recording startup (2.5x faster), and single-pass video-only finalize with zero-copy atomic publish.
+
+**[0.2.2](CHANGELOG.md):** Independent **Mic** and **System** audio toggle pills in the hub, screenshot overlay, and area-record bar, active WASAPI microphone and playback device pickers in the hub (plus `screen audio-devices`, `--mic-device`, and `--system-device`), and a live microphone mute button (`Ctrl+Shift+M`) on the recording HUD.
 
 **[0.2.1](CHANGELOG.md):** Shutterpane runs in the background system tray like Lightshot, starts at Windows sign-in via the standard Run key, claims `Print Screen` from Snipping Tool by default, shows live hotkey status with a 1-click **Fix Print Screen** button in the hub, and warns via tray notification if another app holds `Print Screen`.
 
@@ -51,13 +53,13 @@ Saved screenshots and recordings also share `screen annotate` for crops, timed m
 
 Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
 
-- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-Setup-0.2.2-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
-- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/Shutterpane-0.2.2-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-Setup-0.2.3-x64.exe)** installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/Shutterpane-0.2.3-windows-x64.zip)** runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
 
-The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.2/SHA256SUMS.txt):
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.3/SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash .\Shutterpane-Setup-0.2.2-x64.exe -Algorithm SHA256
+Get-FileHash .\Shutterpane-Setup-0.2.3-x64.exe -Algorithm SHA256
 ```
 
 If another app holds **Print Screen**, Shutterpane shows a tray warning and a **Fix Print Screen** button in the hub (or right-click the tray icon).

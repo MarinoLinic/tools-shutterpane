@@ -51,6 +51,7 @@ mod imp {
     const WM_APP_TRAY: u32 = WM_USER + 1;
     const WM_APP_RECLAIM_HOTKEY: u32 = WM_USER + 2;
     const WM_APP_QUERY_HOTKEY: u32 = WM_USER + 3;
+    const WM_APP_HUB_CAPTURE: u32 = WM_USER + 4;
     const NIN_BALLOONUSERCLICK: u32 = WM_USER + 5;
     const TRAY_ICON_ID: u32 = 1;
 
@@ -129,14 +130,31 @@ mod imp {
     }
 
     fn launch_capture(preselect_primary: bool, record_area: bool) {
+        launch_capture_with_result(preselect_primary, record_area, None);
+    }
+
+    fn launch_capture_with_result(
+        preselect_primary: bool,
+        record_area: bool,
+        result_file: Option<std::path::PathBuf>,
+    ) {
         let Some(bridge) = TRAY_BRIDGE.get() else {
             return;
         };
         if bridge.overlay_visible.load(Ordering::Acquire) {
+            if let Some(rf) = result_file {
+                let _ = std::fs::write(rf, br#"{"action":"cancelled"}"#);
+            }
             let _ = platform::show_window_by_title("Shutterpane Capture");
             return;
         }
         let Ok(desktop) = platform::capture_virtual_desktop() else {
+            if let Some(rf) = result_file {
+                let _ = std::fs::write(
+                    rf,
+                    br#"{"action":"error","message":"Capture virtual desktop failed."}"#,
+                );
+            }
             return;
         };
         let (vx, vy, vw, vh) = desktop.bounds();
@@ -146,11 +164,30 @@ mod imp {
                 desktop,
                 preselect_primary,
                 record_area,
-            })).is_ok()
+                result_file,
+            }))
+            .is_ok()
         });
         if sent {
             platform::wake_hidden_overlay_window("Shutterpane Capture", off_x, vy, vw, vh);
             request_repaint();
+        }
+    }
+
+    fn handle_hub_capture_request() {
+        let req_path = std::env::temp_dir().join("shutterpane-hub-capture-req.json");
+        let Ok(raw) = std::fs::read_to_string(&req_path) else {
+            return;
+        };
+        let _ = std::fs::remove_file(&req_path);
+        #[derive(serde::Deserialize)]
+        struct HubCaptureReq {
+            preselect_primary: bool,
+            record_area: bool,
+            result_file: std::path::PathBuf,
+        }
+        if let Ok(req) = serde_json::from_str::<HubCaptureReq>(&raw) {
+            launch_capture_with_result(req.preselect_primary, req.record_area, Some(req.result_file));
         }
     }
 
@@ -352,6 +389,10 @@ mod imp {
                 }
                 WM_APP_RECLAIM_HOTKEY => {
                     register_tray(hwnd);
+                    0
+                }
+                WM_APP_HUB_CAPTURE => {
+                    handle_hub_capture_request();
                     0
                 }
                 WM_APP_TRAY => {

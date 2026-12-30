@@ -104,6 +104,7 @@ pub struct LiveAnnotationState {
     pub dirty_marks: bool,
     pub dirty_chrome: bool,
     pub marks_version: u64,
+    pub committed_version: u64,
     pub dragging_now: bool,
 }
 
@@ -134,6 +135,7 @@ impl LiveAnnotationState {
             dirty_marks: true,
             dirty_chrome: true,
             marks_version: 0,
+            committed_version: 0,
             dragging_now: false,
         }
     }
@@ -159,8 +161,13 @@ impl LiveAnnotationState {
         self.marks_version = self.marks_version.wrapping_add(1);
     }
 
-    fn mark_all_dirty(&mut self) {
+    fn mark_committed_dirty(&mut self) {
+        self.committed_version = self.committed_version.wrapping_add(1);
         self.mark_marks_dirty();
+    }
+
+    fn mark_all_dirty(&mut self) {
+        self.mark_committed_dirty();
         self.dirty_chrome = true;
     }
 
@@ -293,7 +300,7 @@ impl LiveAnnotationState {
 
     pub fn toggle_visibility(&mut self) {
         self.marks_visible = !self.marks_visible;
-        self.mark_marks_dirty();
+        self.mark_committed_dirty();
     }
 
     pub fn clear_all(&mut self) {
@@ -470,17 +477,14 @@ impl LiveAnnotationState {
         })
     }
 
-    pub fn render_items(&self) -> Vec<Annotation> {
-        let mut out = Vec::with_capacity(self.doc.items.len() + 2);
+    pub fn committed_render_items(&self) -> Vec<Annotation> {
+        let mut out = Vec::with_capacity(self.doc.items.len() + 1);
         let editing = self.text_draft.as_ref().and_then(|d| d.editing_index);
         for (idx, item) in self.doc.items.iter().enumerate() {
             if editing == Some(idx) {
                 continue;
             }
             out.push(item.clone());
-        }
-        if let Some(LiveDrag::DrawAnnotation { draft }) = &self.drag {
-            out.push(draft.clone());
         }
         if let Some(draft) = &self.text_draft
             && !draft.text.is_empty()
@@ -495,6 +499,22 @@ impl LiveAnnotationState {
                 font_size: draft.font_size,
                 bg_color: draft.bg_color,
             });
+        }
+        out
+    }
+
+    pub fn active_draft_item(&self) -> Option<Annotation> {
+        if let Some(LiveDrag::DrawAnnotation { draft }) = &self.drag {
+            Some(draft.clone())
+        } else {
+            None
+        }
+    }
+
+    pub fn render_items(&self) -> Vec<Annotation> {
+        let mut out = self.committed_render_items();
+        if let Some(draft) = self.active_draft_item() {
+            out.push(draft);
         }
         out
     }
@@ -892,7 +912,11 @@ impl LiveAnnotationState {
             },
         }
         if marks_changed {
-            self.mark_marks_dirty();
+            if chrome_changed {
+                self.mark_committed_dirty();
+            } else {
+                self.mark_marks_dirty();
+            }
         }
         if chrome_changed {
             self.dirty_chrome = true;
@@ -1093,7 +1117,10 @@ impl LiveAnnotationState {
 #[cfg(windows)]
 mod host {
     use super::{LiveAnnotationState, LiveCursor, LiveKey};
-    use crate::render::{FontCache, render_live_chrome_bgra, render_live_layer_bgra};
+    use crate::render::{
+        FontCache, render_annotations_into_pixmap, render_live_chrome_into_pixmap,
+        rgba_premul_to_bgra_into,
+    };
     use anyhow::{Context, Result};
     use std::{
         ffi::c_void,
@@ -1205,13 +1232,14 @@ mod host {
             })
         }
 
-        fn present(&mut self, hwnd: HWND, x: i32, y: i32, bgra: &[u8]) {
+        fn present_from_rgba(&mut self, hwnd: HWND, x: i32, y: i32, rgba: &[u8]) {
             let expected = (self.width as usize) * (self.height as usize) * 4;
-            if bgra.len() != expected {
+            if rgba.len() != expected {
                 return;
             }
             unsafe {
-                ptr::copy_nonoverlapping(bgra.as_ptr(), self.bits, expected);
+                let dst_slice = std::slice::from_raw_parts_mut(self.bits, expected);
+                rgba_premul_to_bgra_into(rgba, dst_slice);
                 let screen_dc = GetDC(ptr::null_mut());
                 let dst = POINT { x, y };
                 let sz = SIZE {
@@ -1267,6 +1295,11 @@ mod host {
         catcher_hwnd: HWND,
         marks_surface: Option<DibSurface>,
         chrome_surface: Option<DibSurface>,
+        committed_pixmap: Option<resvg::tiny_skia::Pixmap>,
+        scratch_pixmap: Option<resvg::tiny_skia::Pixmap>,
+        chrome_pixmap: Option<resvg::tiny_skia::Pixmap>,
+        committed_ver: u64,
+        committed_visible: bool,
         last_marks_blit: Option<Instant>,
         catcher_shown: bool,
         stopped: bool,
@@ -1338,7 +1371,19 @@ mod host {
             return;
         }
         let now = Instant::now();
-        let (region, draw_active, need_marks, need_chrome, marks_items, selected_copy, caret_view) = {
+        let (
+            region,
+            draw_active,
+            marks_visible,
+            committed_ver,
+            need_marks,
+            need_committed,
+            need_chrome,
+            committed_items,
+            draft_item,
+            selected_copy,
+            caret_view,
+        ) = {
             let mut st = rt.state.lock().expect("live annotation lock");
             let throttle_ok = force_flush
                 || !st.dragging_now
@@ -1346,17 +1391,24 @@ mod host {
                     .last_marks_blit
                     .is_none_or(|prev| now.duration_since(prev).as_millis() >= 16);
             let do_marks = st.dirty_marks && throttle_ok;
+            let do_committed = do_marks
+                && (st.committed_version != rt.committed_ver
+                    || st.marks_visible != rt.committed_visible
+                    || rt.committed_pixmap.is_none());
             let do_chrome = st.dirty_chrome || (st.draw_active != rt.catcher_shown);
-            let marks = if do_marks {
-                st.dirty_marks = false;
-                if st.marks_visible {
-                    st.render_items()
-                } else {
-                    Vec::new()
-                }
+            let committed = if do_committed && st.marks_visible {
+                st.committed_render_items()
             } else {
                 Vec::new()
             };
+            let draft = if do_marks && st.marks_visible {
+                st.active_draft_item()
+            } else {
+                None
+            };
+            if do_marks {
+                st.dirty_marks = false;
+            }
             let sel = if do_chrome {
                 st.selected_item().cloned()
             } else {
@@ -1373,29 +1425,63 @@ mod host {
             (
                 st.region,
                 st.draw_active,
+                st.marks_visible,
+                st.committed_version,
                 do_marks,
+                do_committed,
                 do_chrome,
-                marks,
+                committed,
+                draft,
                 sel,
                 caret,
             )
         };
 
+        if need_committed
+            && let Some(cp) = rt.committed_pixmap.as_mut()
+        {
+            cp.data_mut().fill(0);
+            if marks_visible && !committed_items.is_empty() {
+                let mut pm = cp.as_mut();
+                render_annotations_into_pixmap(&mut pm, region, &committed_items, &rt.fonts);
+            }
+            rt.committed_ver = committed_ver;
+            rt.committed_visible = marks_visible;
+        }
+
         if need_marks
-            && let Some(bgra) = render_live_layer_bgra(region, &marks_items, &rt.fonts)
             && let Some(surface) = rt.marks_surface.as_mut()
         {
-            surface.present(rt.marks_hwnd, region.x, region.y, &bgra);
-            rt.last_marks_blit = Some(now);
+            if let Some(draft) = draft_item.as_ref()
+                && let (Some(cp), Some(sp)) = (rt.committed_pixmap.as_ref(), rt.scratch_pixmap.as_mut())
+            {
+                sp.data_mut().copy_from_slice(cp.data());
+                {
+                    let mut pm = sp.as_mut();
+                    render_annotations_into_pixmap(&mut pm, region, std::slice::from_ref(draft), &rt.fonts);
+                }
+                surface.present_from_rgba(rt.marks_hwnd, region.x, region.y, sp.data());
+                rt.last_marks_blit = Some(now);
+            } else if let Some(cp) = rt.committed_pixmap.as_ref() {
+                surface.present_from_rgba(rt.marks_hwnd, region.x, region.y, cp.data());
+                rt.last_marks_blit = Some(now);
+            }
         }
 
         if need_chrome {
             if draw_active {
-                if let Some(bgra) =
-                    render_live_chrome_bgra(region, true, selected_copy.as_ref(), caret_view.as_ref())
-                    && let Some(surface) = rt.chrome_surface.as_mut()
-                {
-                    surface.present(rt.catcher_hwnd, region.x, region.y, &bgra);
+                if let (Some(cp), Some(surface)) = (rt.chrome_pixmap.as_mut(), rt.chrome_surface.as_mut()) {
+                    {
+                        let mut pm = cp.as_mut();
+                        render_live_chrome_into_pixmap(
+                            &mut pm,
+                            region,
+                            true,
+                            selected_copy.as_ref(),
+                            caret_view.as_ref(),
+                        );
+                    }
+                    surface.present_from_rgba(rt.catcher_hwnd, region.x, region.y, cp.data());
                 }
                 if !rt.catcher_shown {
                     unsafe {
@@ -1816,6 +1902,11 @@ mod host {
                         catcher_hwnd,
                         marks_surface: DibSurface::new(region.width, region.height),
                         chrome_surface: DibSurface::new(region.width, region.height),
+                        committed_pixmap: resvg::tiny_skia::Pixmap::new(region.width, region.height),
+                        scratch_pixmap: resvg::tiny_skia::Pixmap::new(region.width, region.height),
+                        chrome_pixmap: resvg::tiny_skia::Pixmap::new(region.width, region.height),
+                        committed_ver: u64::MAX,
+                        committed_visible: false,
                         last_marks_blit: None,
                         catcher_shown: false,
                         stopped: false,

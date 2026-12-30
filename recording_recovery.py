@@ -307,28 +307,36 @@ def finalize_session(directory, output=None, recovering=False, on_state=None, ff
                         name = str(Path(data.get("audio_directory", "audio")) / f"{endpoint}.wav")
                         _session_file(directory, name)
 
-            # Validate the chosen source before a copy remux can drop bad packets.
-            _run([executable, "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode",
-                  "-nostdin", "-i", str(video), "-map", "0:v", "-f", "null", "-"],
-                 work / "source-decode.log")
-
-            if trim_seconds is not None:
-                bounded_video = work / "video-with-audio-boundary.mp4"
-                _run([executable, "-hide_banner", "-v", "error", "-nostdin", "-n", "-i", str(video),
-                      "-map", "0:v:0", "-c:v", "copy", "-an", "-t", str(trim_seconds), str(bounded_video)],
-                     work / "video-boundary.log")
-                video = bounded_video
-
             staged = work / "complete.mp4"
             log = work / "finalize.log"
-            if audio_mode == "none":
-                _run([executable, "-hide_banner", "-v", "error", "-nostdin", "-n", "-i", str(video),
-                      "-map", "0:v:0", "-an", "-c:v", "copy", "-movflags", "+faststart", str(staged)], log)
+            # When remuxing video-only without a trim, decode strictly and remux in one FFmpeg pass.
+            if audio_mode == "none" and trim_seconds is None:
+                _run([executable, "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode",
+                      "-nostdin", "-n", "-i", str(video),
+                      "-map", "0:v:0", "-an", "-c:v", "copy", "-movflags", "+faststart", str(staged),
+                      "-map", "0:v:0", "-f", "null", "-"],
+                     work / "source-decode.log")
             else:
-                with log.open("wb") as errors:
-                    AudioCapture(audio_work, audio_mode).mux(executable, video, staged, errors)
-                if log.stat().st_size:
-                    raise RuntimeError(f"Audio mux reported an error. See {log}")
+                # Validate the chosen source before a copy remux can drop bad packets.
+                _run([executable, "-hide_banner", "-v", "error", "-xerror", "-err_detect", "explode",
+                      "-nostdin", "-i", str(video), "-map", "0:v", "-f", "null", "-"],
+                     work / "source-decode.log")
+
+                if trim_seconds is not None:
+                    bounded_video = work / "video-with-audio-boundary.mp4"
+                    _run([executable, "-hide_banner", "-v", "error", "-nostdin", "-n", "-i", str(video),
+                          "-map", "0:v:0", "-c:v", "copy", "-an", "-t", str(trim_seconds), str(bounded_video)],
+                         work / "video-boundary.log")
+                    video = bounded_video
+
+                if audio_mode == "none":
+                    _run([executable, "-hide_banner", "-v", "error", "-nostdin", "-n", "-i", str(video),
+                          "-map", "0:v:0", "-an", "-c:v", "copy", "-movflags", "+faststart", str(staged)], log)
+                else:
+                    with log.open("wb") as errors:
+                        AudioCapture(audio_work, audio_mode).mux(executable, video, staged, errors)
+                    if log.stat().st_size:
+                        raise RuntimeError(f"Audio mux reported an error. See {log}")
             state("verifying")
             info = _probe(staged, audio_mode != "none")
             decode_log = work / "decode.log"
@@ -338,15 +346,31 @@ def finalize_session(directory, output=None, recovering=False, on_state=None, ff
                 raise RuntimeError(f"Recording decode reported an error. See {decode_log}")
             state("publishing")
             destination.parent.mkdir(parents=True, exist_ok=True)
-            pending = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.partial")
-            with staged.open("rb") as source, pending.open("xb") as target:
-                shutil.copyfileobj(source, target, 1024 * 1024)
-                target.flush()
-                os.fsync(target.fileno())
-            if os.name == "nt":
-                os.rename(pending, destination)
-            else:
-                os.link(pending, destination)
+            # Zero-copy atomic publish on the same volume; fall back to copy only on cross-volume errors.
+            try:
+                if os.name == "nt":
+                    if destination.exists():
+                        raise FileExistsError(f"Refusing to overwrite an existing output: {destination}")
+                    os.rename(staged, destination)
+                else:
+                    os.link(staged, destination)
+                    staged.unlink(missing_ok=True)
+            except FileExistsError:
+                raise
+            except OSError as rename_error:
+                pending = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.partial")
+                with staged.open("rb") as source, pending.open("xb") as target:
+                    shutil.copyfileobj(source, target, 1024 * 1024)
+                    target.flush()
+                    os.fsync(target.fileno())
+                if os.name == "nt":
+                    if destination.exists():
+                        pending.unlink(missing_ok=True)
+                        raise FileExistsError(f"Refusing to overwrite an existing output: {destination}") from rename_error
+                    os.rename(pending, destination)
+                else:
+                    os.link(pending, destination)
+                    pending.unlink(missing_ok=True)
             info.setdefault("format", {})["filename"] = str(destination)
             warning = None
             try:

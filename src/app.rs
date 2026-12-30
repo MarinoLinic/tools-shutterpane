@@ -9,8 +9,7 @@ use crate::{
     },
     platform,
     recorder_bridge::{
-        AudioDeviceList, RecordStartRequest, RecorderEvent, RecordingSession, list_audio_devices,
-        run_recover,
+        AudioDeviceList, RecordStartRequest, RecorderEvent, RecordingSession, run_recover,
     },
     render::{FontCache, copy_image_to_clipboard, save_image},
     settings::{
@@ -65,6 +64,15 @@ const HUD_DRAWER_W: f32 = 248.0;
 
 #[derive(Debug, Clone)]
 pub enum LaunchMode {
+    AudioDevices,
+    CaptureAudio {
+        work: PathBuf,
+        mode: String,
+        owner: u32,
+        duration: f64,
+        mic_device: Option<String>,
+        system_device: Option<String>,
+    },
     Hub {
         initial_record_region: Option<SelectionRect>,
         auto_start_tray: bool,
@@ -303,6 +311,31 @@ pub fn app_icon() -> egui::IconData {
 }
 
 pub fn run(mode: LaunchMode) -> Result<()> {
+    match mode {
+        LaunchMode::AudioDevices => {
+            let devices = crate::audio::list_audio_devices()?;
+            println!("{}", serde_json::to_string(&devices)?);
+            return Ok(());
+        }
+        LaunchMode::CaptureAudio {
+            work,
+            mode,
+            owner,
+            duration,
+            mic_device,
+            system_device,
+        } => {
+            return crate::audio::run_capture_audio(
+                &work,
+                &mode,
+                owner,
+                duration,
+                mic_device.as_deref(),
+                system_device.as_deref(),
+            );
+        }
+        _ => {}
+    }
     platform::enable_dpi_awareness();
     if matches!(mode, LaunchMode::Tray) {
         return crate::tray::run_tray();
@@ -311,7 +344,9 @@ pub fn run(mode: LaunchMode) -> Result<()> {
     let fonts = FontCache::load();
 
     match mode {
-        LaunchMode::Tray => unreachable!(),
+        LaunchMode::AudioDevices | LaunchMode::CaptureAudio { .. } | LaunchMode::Tray => {
+            unreachable!()
+        }
         LaunchMode::Hub {
             initial_record_region,
             auto_start_tray,
@@ -629,6 +664,7 @@ pub struct TrayOpenRequest {
     pub desktop: platform::CapturedDesktop,
     pub preselect_primary: bool,
     pub record_area: bool,
+    pub result_file: Option<PathBuf>,
 }
 
 pub enum TrayCommand {
@@ -740,6 +776,7 @@ struct TrayOverlayApp {
     rx: mpsc::Receiver<TrayCommand>,
     overlay_visible: Arc<AtomicBool>,
     overlay: Option<OverlayState>,
+    pending_result_file: Option<PathBuf>,
     cached_tex: Option<TextureHandle>,
     fonts: FontCache,
     settings: AppSettings,
@@ -801,6 +838,7 @@ impl eframe::App for TrayOverlayApp {
                         ov.set_shared_texture(tex);
                     }
                     self.overlay = Some(ov);
+                    self.pending_result_file = req.result_file;
                     self.painted_frames = 0;
                     self.pin_attempts = 0;
                     self.overlay_visible.store(true, Ordering::Release);
@@ -819,6 +857,9 @@ impl eframe::App for TrayOverlayApp {
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             let _ = self.close_active_overlay(&ctx);
+            if let Some(rf) = self.pending_result_file.take() {
+                let _ = write_capture_result_atomic(&rf, &CaptureOutcomeFile::Cancelled);
+            }
             return;
         }
         let Some(ov) = self.overlay.as_mut() else {
@@ -853,7 +894,15 @@ impl eframe::App for TrayOverlayApp {
 
         if !matches!(outcome, OverlayOutcome::None) {
             let _ = self.close_active_overlay(&ctx);
-            if let Err(error) = dispatch_tray_outcome(outcome, self.settings.clone()) {
+            if let Some(rf) = self.pending_result_file.take() {
+                let payload = match resolve_capture_outcome(outcome, &self.settings, true) {
+                    Ok(p) => p,
+                    Err((prefix, err)) => CaptureOutcomeFile::Error {
+                        message: format!("{prefix}: {err}"),
+                    },
+                };
+                let _ = write_capture_result_atomic(&rf, &payload);
+            } else if let Err(error) = dispatch_tray_outcome(outcome, self.settings.clone()) {
                 show_capture_error(error);
             }
         }
@@ -898,6 +947,7 @@ pub fn run_tray_overlay_host(
                 rx,
                 overlay_visible,
                 overlay: None,
+                pending_result_file: None,
                 cached_tex: Some(prewarm_tex),
                 fonts,
                 settings,
@@ -1680,6 +1730,92 @@ fn configure_theme(ctx: &egui::Context, fonts: &FontCache) {
     ctx.set_global_style(style);
 }
 
+fn write_capture_result_atomic(path: &Path, payload: &CaptureOutcomeFile) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let body = serde_json::to_string(payload)?;
+    std::fs::write(&tmp, body)?;
+    if std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&tmp, path)?;
+    }
+    Ok(())
+}
+
+fn try_warm_tray_capture(seq: u64, preselect_primary: bool, record_area: bool) -> Option<BackgroundResult> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let temp_dir = std::env::temp_dir();
+    let result_path = temp_dir.join(format!(
+        "shutterpane-hub-capture-{}-{seq}.json",
+        std::process::id()
+    ));
+    let req_path = temp_dir.join("shutterpane-hub-capture-req.json");
+    let _ = std::fs::remove_file(&result_path);
+    #[derive(Serialize)]
+    struct HubCaptureReq<'a> {
+        preselect_primary: bool,
+        record_area: bool,
+        result_file: &'a Path,
+    }
+    let body = serde_json::to_string(&HubCaptureReq {
+        preselect_primary,
+        record_area,
+        result_file: &result_path,
+    })
+    .ok()?;
+    std::fs::write(&req_path, body).ok()?;
+    if !platform::request_tray_hub_capture() {
+        let _ = std::fs::remove_file(&req_path);
+        return None;
+    }
+    // Wait for the warm tray overlay to write the capture outcome.
+    // Abort and fall back only if the tray exits before responding.
+    let mut waited_for_pickup = 0u32;
+    loop {
+        if result_path.is_file() {
+            break;
+        }
+        if !matches!(platform::tray_hotkey_status(), platform::TrayHotkeyStatus::Active | platform::TrayHotkeyStatus::HotkeyBlocked { .. }) {
+            let _ = std::fs::remove_file(&req_path);
+            let _ = std::fs::remove_file(&result_path);
+            return None;
+        }
+        if req_path.is_file() {
+            waited_for_pickup += 1;
+            if waited_for_pickup > 100 {
+                let _ = std::fs::remove_file(&req_path);
+                let _ = std::fs::remove_file(&result_path);
+                return None;
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let raw = std::fs::read_to_string(&result_path).ok()?;
+    let _ = std::fs::remove_file(&result_path);
+    let outcome: CaptureOutcomeFile = serde_json::from_str(&raw).unwrap_or_else(|err| {
+        CaptureOutcomeFile::Error {
+            message: format!("Invalid capture outcome: {err}"),
+        }
+    });
+    let image = match &outcome {
+        CaptureOutcomeFile::Copied {
+            preview_png: Some(p),
+            ..
+        } => {
+            let loaded = image::open(p).ok().map(|i| i.to_rgba8());
+            let _ = std::fs::remove_file(p);
+            loaded
+        }
+        CaptureOutcomeFile::Saved { path, .. } => image::open(path).ok().map(|i| i.to_rgba8()),
+        _ => None,
+    };
+    Some(BackgroundResult::CaptureCompleted { outcome, image })
+}
+
 fn run_capture_child(seq: u64, preselect_primary: bool, record_area: bool) -> BackgroundResult {
     let temp_dir = std::env::temp_dir();
     let result_path = temp_dir.join(format!(
@@ -1850,7 +1986,11 @@ impl ShutterpaneApp {
         self.audio_devices_error = None;
         let repaint = ctx.clone();
         thread::spawn(move || {
-            let res = list_audio_devices(&repo_root).map_err(|e| e.to_string());
+            #[cfg(windows)]
+            let res = crate::audio::list_audio_devices().map_err(|e| e.to_string());
+            #[cfg(not(windows))]
+            let res = crate::recorder_bridge::list_audio_devices(&repo_root).map_err(|e| e.to_string());
+            let _ = repo_root;
             let _ = tx.send(res);
             repaint.request_repaint();
         });
@@ -1924,7 +2064,8 @@ impl ShutterpaneApp {
                 thread::sleep(Duration::from_secs(delay));
             }
 
-            let msg = run_capture_child(seq, preselect_primary, record_area);
+            let msg = try_warm_tray_capture(seq, preselect_primary, record_area)
+                .unwrap_or_else(|| run_capture_child(seq, preselect_primary, record_area));
             let _ = tx.send(msg);
             repaint_ctx.request_repaint();
         });

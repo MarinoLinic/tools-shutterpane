@@ -1,7 +1,14 @@
 use crate::annotations::MaskStyle;
 use crate::annotations::{Annotation, SelectionRect, TextFont};
 use anyhow::{Context, Result};
-use image::{DynamicImage, ImageEncoder, ImageFormat, RgbaImage, codecs::jpeg::JpegEncoder};
+use image::{
+    ImageEncoder, RgbaImage,
+    codecs::{
+        jpeg::JpegEncoder,
+        png::{CompressionType, FilterType, PngEncoder},
+        webp::WebPEncoder,
+    },
+};
 use resvg::{tiny_skia, usvg};
 use std::{
     fs::{self, File},
@@ -72,7 +79,20 @@ pub fn composite_selection(
     let w = selection.width.min(max_w);
     let h = selection.height.min(max_h);
 
-    let mut cropped = image::imageops::crop_imm(desktop, crop_x, crop_y, w, h).to_image();
+    let src_stride = desktop.width() as usize * 4;
+    let dst_stride = w as usize * 4;
+    let src_raw = desktop.as_raw();
+    let mut raw = vec![0u8; dst_stride * h as usize];
+    for row in 0..h as usize {
+        let s0 = (crop_y as usize + row) * src_stride + crop_x as usize * 4;
+        let d0 = row * dst_stride;
+        raw[d0..d0 + dst_stride].copy_from_slice(&src_raw[s0..s0 + dst_stride]);
+    }
+    let mut cropped = RgbaImage::from_raw(w, h, raw)
+        .context("Failed to reconstruct cropped RGBA image.")?;
+    if annotations.is_empty() {
+        return Ok(cropped);
+    }
     let ox = (desktop_origin.0 + crop_x as i32) as f32;
     let oy = (desktop_origin.1 + crop_y as i32) as f32;
 
@@ -98,15 +118,25 @@ pub fn composite_selection(
         }
     }
 
-    // Respect annotation order so redacting a label also covers it on export.
-    for item in annotations {
-        match item {
-            Annotation::Blur { style: MaskStyle::Mosaic, .. } => {}
-            Annotation::Blur { .. } => mask(&mut cropped, item),
+    // Respect annotation order so redacting a label also covers it on export,
+    // reusing the pixmap wrapper across consecutive vector marks.
+    let mut idx = 0;
+    while idx < annotations.len() {
+        match &annotations[idx] {
+            Annotation::Blur { style: MaskStyle::Mosaic, .. } => idx += 1,
+            Annotation::Blur { .. } => {
+                mask(&mut cropped, &annotations[idx]);
+                idx += 1;
+            }
             _ => {
                 let mut pixmap = tiny_skia::PixmapMut::from_bytes(cropped.as_mut(), w, h)
                     .context("Failed to initialize annotation pixmap.")?;
-                render_annotation(&mut pixmap, item, ox, oy, fonts);
+                while idx < annotations.len()
+                    && !matches!(annotations[idx], Annotation::Blur { .. })
+                {
+                    render_annotation(&mut pixmap, &annotations[idx], ox, oy, fonts);
+                    idx += 1;
+                }
             }
         }
     }
@@ -588,28 +618,34 @@ pub fn save_image(image: &RgbaImage, path: &Path) -> Result<()> {
         .unwrap_or("png")
         .to_ascii_lowercase();
     let file = File::create_new(path).with_context(|| format!("create {}", path.display()))?;
-    let mut writer = BufWriter::new(file);
+    let mut writer = BufWriter::with_capacity(64 * 1024, file);
+    let raw = image.as_raw();
+    let w = image.width();
+    let h = image.height();
     match ext.as_str() {
         "jpg" | "jpeg" => {
-            let rgb = DynamicImage::ImageRgba8(image.clone()).to_rgb8();
+            let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+            for px in raw.as_chunks::<4>().0 {
+                rgb.extend_from_slice(&px[..3]);
+            }
             let encoder = JpegEncoder::new_with_quality(&mut writer, 95);
             encoder
-                .write_image(
-                    rgb.as_raw(),
-                    rgb.width(),
-                    rgb.height(),
-                    image::ExtendedColorType::Rgb8,
-                )
+                .write_image(&rgb, w, h, image::ExtendedColorType::Rgb8)
                 .with_context(|| format!("write JPEG {}", path.display()))?;
         }
         "webp" => {
-            DynamicImage::ImageRgba8(image.clone())
-                .write_to(&mut writer, ImageFormat::WebP)
+            WebPEncoder::new_lossless(&mut writer)
+                .write_image(raw, w, h, image::ExtendedColorType::Rgba8)
                 .with_context(|| format!("write WebP {}", path.display()))?;
         }
         _ => {
-            DynamicImage::ImageRgba8(image.clone())
-                .write_to(&mut writer, ImageFormat::Png)
+            let encoder = PngEncoder::new_with_quality(
+                &mut writer,
+                CompressionType::Fast,
+                FilterType::Sub,
+            );
+            encoder
+                .write_image(raw, w, h, image::ExtendedColorType::Rgba8)
                 .with_context(|| format!("write PNG {}", path.display()))?;
         }
     }
@@ -622,6 +658,43 @@ pub struct LiveTextCaretView {
     pub max: [f32; 2],
     pub caret_top: [f32; 2],
     pub caret_bottom: [f32; 2],
+}
+
+#[inline]
+pub fn rgba_premul_to_bgra_into(rgba: &[u8], dst_bgra: &mut [u8]) {
+    debug_assert_eq!(rgba.len(), dst_bgra.len());
+    let (src_pairs, src_rem) = rgba.as_chunks::<8>();
+    let (dst_pairs, dst_rem) = dst_bgra.as_chunks_mut::<8>();
+    for (s, d) in src_pairs.iter().zip(dst_pairs.iter_mut()) {
+        let v = u64::from_ne_bytes(*s);
+        let out = (v & 0xFF00_FF00_FF00_FF00)
+            | ((v & 0x00FF_0000_00FF_0000) >> 16)
+            | ((v & 0x0000_00FF_0000_00FF) << 16);
+        d.copy_from_slice(&out.to_ne_bytes());
+    }
+    for (s, d) in src_rem.as_chunks::<4>().0.iter().zip(dst_rem.as_chunks_mut::<4>().0.iter_mut()) {
+        let v = u32::from_ne_bytes(*s);
+        let out = (v & 0xFF00_FF00)
+            | ((v & 0x00FF_0000) >> 16)
+            | ((v & 0x0000_00FF) << 16);
+        d.copy_from_slice(&out.to_ne_bytes());
+    }
+}
+
+pub fn render_annotations_into_pixmap(
+    pixmap: &mut tiny_skia::PixmapMut,
+    region: SelectionRect,
+    annotations: &[Annotation],
+    fonts: &FontCache,
+) {
+    let ox = region.x as f32;
+    let oy = region.y as f32;
+    for item in annotations {
+        if matches!(item, Annotation::Blur { .. }) {
+            continue;
+        }
+        render_annotation(pixmap, item, ox, oy, fonts);
+    }
 }
 
 /// Renders live recording annotations onto a transparent premultiplied BGRA
@@ -637,22 +710,93 @@ pub fn render_live_layer_bgra(
         return None;
     }
     let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
-    let ox = region.x as f32;
-    let oy = region.y as f32;
     {
         let mut pm = pixmap.as_mut();
-        for item in annotations {
-            if matches!(item, Annotation::Blur { .. }) {
-                continue;
+        render_annotations_into_pixmap(&mut pm, region, annotations, fonts);
+    }
+    let rgba = pixmap.data();
+    let mut bgra = vec![0u8; rgba.len()];
+    rgba_premul_to_bgra_into(rgba, &mut bgra);
+    Some(bgra)
+}
+
+pub fn render_live_chrome_into_pixmap(
+    pixmap: &mut tiny_skia::PixmapMut,
+    region: SelectionRect,
+    draw_active: bool,
+    selected: Option<&Annotation>,
+    text_caret: Option<&LiveTextCaretView>,
+) {
+    // Alpha = 1/255 keeps the entire region hit-testable in Win32 layered windows
+    // while staying visually invisible. The window itself uses WDA_EXCLUDEFROMCAPTURE.
+    for px in pixmap.data_mut().as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[0, 0, 0, 1]);
+    }
+    let ox = region.x as f32;
+    let oy = region.y as f32;
+    let mint = [97, 226, 198, 230];
+    let white = [242, 245, 249, 255];
+    if draw_active
+        && let Some(rect) = tiny_skia::Rect::from_xywh(
+            1.0,
+            1.0,
+            (region.width as f32 - 2.0).max(1.0),
+            (region.height as f32 - 2.0).max(1.0),
+        )
+    {
+        stroke_path(pixmap, &tiny_skia::PathBuilder::from_rect(rect), mint, 2.0);
+    }
+    if let Some(item) = selected {
+        let (bmin, bmax) = item.bounding_box();
+        let left = bmin[0] - ox;
+        let top = bmin[1] - oy;
+        let w = (bmax[0] - bmin[0]).max(1.0);
+        let h = (bmax[1] - bmin[1]).max(1.0);
+        if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
+            stroke_path(pixmap, &rounded_rect_path(rect, 4.0), mint, 1.5);
+        }
+        match item {
+            Annotation::Line { start, end, .. } | Annotation::Arrow { start, end, .. } => {
+                for ep in [*start, *end] {
+                    let cx = ep[0] - ox;
+                    let cy = ep[1] - oy;
+                    if let Some(c) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.5) {
+                        fill_path(pixmap, &c, mint);
+                        stroke_path(pixmap, &c, white, 1.2);
+                    }
+                }
             }
-            render_annotation(&mut pm, item, ox, oy, fonts);
+            Annotation::Text { .. } => {
+                let rx = bmax[0] - ox;
+                let ry = bmax[1] - oy;
+                if let Some(corner) = tiny_skia::Rect::from_xywh(rx - 4.5, ry - 4.5, 9.0, 9.0) {
+                    fill_path(pixmap, &tiny_skia::PathBuilder::from_rect(corner), mint);
+                }
+                let mid_y = (bmin[1] + bmax[1]) * 0.5 - oy;
+                if let Some(edge) = tiny_skia::Rect::from_xywh(rx - 3.5, mid_y - 6.0, 7.0, 12.0) {
+                    let path = tiny_skia::PathBuilder::from_rect(edge);
+                    fill_path(pixmap, &path, white);
+                    stroke_path(pixmap, &path, mint, 1.0);
+                }
+            }
+            _ => {}
         }
     }
-    let mut bgra = pixmap.take();
-    for px in bgra.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
+    if let Some(caret) = text_caret {
+        let left = caret.min[0] - ox;
+        let top = caret.min[1] - oy;
+        let w = (caret.max[0] - caret.min[0]).max(1.0);
+        let h = (caret.max[1] - caret.min[1]).max(1.0);
+        if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
+            stroke_path(pixmap, &rounded_rect_path(rect, 6.0), mint, 1.5);
+        }
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(caret.caret_top[0] - ox, caret.caret_top[1] - oy);
+        pb.line_to(caret.caret_bottom[0] - ox, caret.caret_bottom[1] - oy);
+        if let Some(path) = pb.finish() {
+            stroke_path(pixmap, &path, white, 2.0);
+        }
     }
-    Some(bgra)
 }
 
 /// Renders the capture-excluded input catcher chrome (alpha=1 hit-test film,
@@ -668,83 +812,13 @@ pub fn render_live_chrome_bgra(
         return None;
     }
     let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
-    // Alpha = 1/255 keeps the entire region hit-testable in Win32 layered windows
-    // while staying visually invisible. The window itself uses WDA_EXCLUDEFROMCAPTURE.
-    for px in pixmap.data_mut().as_chunks_mut::<4>().0 {
-        px.copy_from_slice(&[0, 0, 0, 1]);
-    }
-    let ox = region.x as f32;
-    let oy = region.y as f32;
-    let mint = [97, 226, 198, 230];
-    let white = [242, 245, 249, 255];
     {
         let mut pm = pixmap.as_mut();
-        if draw_active
-            && let Some(rect) = tiny_skia::Rect::from_xywh(
-                1.0,
-                1.0,
-                (region.width as f32 - 2.0).max(1.0),
-                (region.height as f32 - 2.0).max(1.0),
-            )
-        {
-            stroke_path(&mut pm, &tiny_skia::PathBuilder::from_rect(rect), mint, 2.0);
-        }
-        if let Some(item) = selected {
-            let (bmin, bmax) = item.bounding_box();
-            let left = bmin[0] - ox;
-            let top = bmin[1] - oy;
-            let w = (bmax[0] - bmin[0]).max(1.0);
-            let h = (bmax[1] - bmin[1]).max(1.0);
-            if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
-                stroke_path(&mut pm, &rounded_rect_path(rect, 4.0), mint, 1.5);
-            }
-            match item {
-                Annotation::Line { start, end, .. } | Annotation::Arrow { start, end, .. } => {
-                    for ep in [*start, *end] {
-                        let cx = ep[0] - ox;
-                        let cy = ep[1] - oy;
-                        if let Some(c) = tiny_skia::PathBuilder::from_circle(cx, cy, 5.5) {
-                            fill_path(&mut pm, &c, mint);
-                            stroke_path(&mut pm, &c, white, 1.2);
-                        }
-                    }
-                }
-                Annotation::Text { .. } => {
-                    let rx = bmax[0] - ox;
-                    let ry = bmax[1] - oy;
-                    if let Some(corner) = tiny_skia::Rect::from_xywh(rx - 4.5, ry - 4.5, 9.0, 9.0) {
-                        fill_path(&mut pm, &tiny_skia::PathBuilder::from_rect(corner), mint);
-                    }
-                    let mid_y = (bmin[1] + bmax[1]) * 0.5 - oy;
-                    if let Some(edge) = tiny_skia::Rect::from_xywh(rx - 3.5, mid_y - 6.0, 7.0, 12.0) {
-                        let path = tiny_skia::PathBuilder::from_rect(edge);
-                        fill_path(&mut pm, &path, white);
-                        stroke_path(&mut pm, &path, mint, 1.0);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(caret) = text_caret {
-            let left = caret.min[0] - ox;
-            let top = caret.min[1] - oy;
-            let w = (caret.max[0] - caret.min[0]).max(1.0);
-            let h = (caret.max[1] - caret.min[1]).max(1.0);
-            if let Some(rect) = tiny_skia::Rect::from_xywh(left, top, w, h) {
-                stroke_path(&mut pm, &rounded_rect_path(rect, 6.0), mint, 1.5);
-            }
-            let mut pb = tiny_skia::PathBuilder::new();
-            pb.move_to(caret.caret_top[0] - ox, caret.caret_top[1] - oy);
-            pb.line_to(caret.caret_bottom[0] - ox, caret.caret_bottom[1] - oy);
-            if let Some(path) = pb.finish() {
-                stroke_path(&mut pm, &path, white, 2.0);
-            }
-        }
+        render_live_chrome_into_pixmap(&mut pm, region, draw_active, selected, text_caret);
     }
-    let mut bgra = pixmap.take();
-    for px in bgra.as_chunks_mut::<4>().0 {
-        px.swap(0, 2);
-    }
+    let rgba = pixmap.data();
+    let mut bgra = vec![0u8; rgba.len()];
+    rgba_premul_to_bgra_into(rgba, &mut bgra);
     Some(bgra)
 }
 
@@ -1038,5 +1112,31 @@ mod tests {
         };
         assert_eq!(cpx(40, 40), [0, 0, 0, 1]);
         assert!(cpx(1, 1)[3] > 100, "draw border missing");
+    }
+
+    #[test]
+    fn empty_crop_fast_png_round_trip_and_odd_swizzle() {
+        let desktop = CapturedDesktop::synthetic(17, 13);
+        let fonts = FontCache::load();
+        let sel = SelectionRect { x: 3, y: 2, width: 11, height: 9 };
+        let cropped = composite_selection(&desktop.pixels, (0, 0), sel, &[], &fonts).unwrap();
+        assert_eq!(cropped.dimensions(), (11, 9));
+        for y in 0..9 {
+            for x in 0..11 {
+                assert_eq!(cropped.get_pixel(x, y), desktop.pixels.get_pixel(x + 3, y + 2));
+            }
+        }
+        let path = std::env::temp_dir().join(format!("shutterpane-fast-png-{}.png", std::process::id()));
+        let _ = fs::remove_file(&path);
+        save_image(&cropped, &path).unwrap();
+        let reloaded = image::open(&path).unwrap().to_rgba8();
+        let _ = fs::remove_file(&path);
+        assert_eq!(reloaded, cropped);
+
+        // 3 pixels (odd count) tests both the u64 pair loop and the trailing u32 path.
+        let src = [10u8, 20, 30, 255, 40, 50, 60, 128, 70, 80, 90, 0];
+        let mut dst = [0u8; 12];
+        rgba_premul_to_bgra_into(&src, &mut dst);
+        assert_eq!(dst, [30, 20, 10, 255, 60, 50, 40, 128, 90, 80, 70, 0]);
     }
 }

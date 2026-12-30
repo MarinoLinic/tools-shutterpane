@@ -24,6 +24,79 @@ fn parse_mode() -> Result<LaunchMode> {
             auto_start_tray: false,
         });
     }
+    if first == "--audio-devices" {
+        if let Some(extra) = args.next() {
+            anyhow::bail!("Unknown --audio-devices option: {}", extra.to_string_lossy());
+        }
+        return Ok(LaunchMode::AudioDevices);
+    }
+    if first == "--capture-audio" {
+        let mut work = None;
+        let mut mode = None;
+        let mut owner: Option<u32> = None;
+        let mut duration: f64 = 0.0;
+        let mut mic_device = None;
+        let mut system_device = None;
+        while let Some(arg) = args.next() {
+            if arg == "--work" {
+                work = Some(
+                    args.next()
+                        .map(PathBuf::from)
+                        .context("Provide a folder after --work.")?,
+                );
+            } else if arg == "--mode" {
+                mode = Some(
+                    args.next()
+                        .context("Provide a mode after --mode.")?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            } else if arg == "--owner" {
+                owner = Some(
+                    args.next()
+                        .context("Provide a PID after --owner.")?
+                        .to_string_lossy()
+                        .parse()
+                        .context("Invalid PID for --owner.")?,
+                );
+            } else if arg == "--duration" {
+                duration = args
+                    .next()
+                    .context("Provide seconds after --duration.")?
+                    .to_string_lossy()
+                    .parse()
+                    .context("Invalid seconds for --duration.")?;
+            } else if arg == "--mic-device" {
+                let s = args
+                    .next()
+                    .context("Provide a device after --mic-device.")?
+                    .to_string_lossy()
+                    .into_owned();
+                if !s.is_empty() {
+                    mic_device = Some(s);
+                }
+            } else if arg == "--system-device" {
+                let s = args
+                    .next()
+                    .context("Provide a device after --system-device.")?
+                    .to_string_lossy()
+                    .into_owned();
+                if !s.is_empty() {
+                    system_device = Some(s);
+                }
+            } else {
+                anyhow::bail!("Unknown --capture-audio option: {}", arg.to_string_lossy());
+            }
+        }
+        return Ok(LaunchMode::CaptureAudio {
+            work: work.context("Missing --work for --capture-audio.")?,
+            mode: mode.context("Missing --mode for --capture-audio.")?,
+            owner: owner.context("Missing --owner for --capture-audio.")?,
+            duration,
+            mic_device,
+            system_device,
+        });
+    }
     if first == "--tray" {
         if let Some(extra) = args.next() {
             anyhow::bail!("Unknown --tray option: {}", extra.to_string_lossy());
@@ -185,14 +258,30 @@ fn parse_mode() -> Result<LaunchMode> {
 }
 
 fn main() -> ExitCode {
-    match parse_mode().and_then(app::run) {
-        Ok(()) => ExitCode::SUCCESS,
+    let mode = match parse_mode() {
+        Ok(mode) => mode,
         Err(error) => {
             rfd::MessageDialog::new()
                 .set_title("Shutterpane")
                 .set_level(rfd::MessageLevel::Error)
                 .set_description(format!("{error:#}"))
                 .show();
+            return ExitCode::FAILURE;
+        }
+    };
+    let headless = matches!(mode, LaunchMode::AudioDevices | LaunchMode::CaptureAudio { .. });
+    match app::run(mode) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if headless {
+                eprintln!("{error:#}");
+            } else {
+                rfd::MessageDialog::new()
+                    .set_title("Shutterpane")
+                    .set_level(rfd::MessageLevel::Error)
+                    .set_description(format!("{error:#}"))
+                    .show();
+            }
             ExitCode::FAILURE
         }
     }
