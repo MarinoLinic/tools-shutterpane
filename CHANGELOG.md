@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.5 - 2026-12-31
 
-- Fixed a flash when handing off from the Hub to the screenshot or recording-area overlay. The tray prepares the overlay before showing it and ignores repeat capture requests while one is active.
+- Fixed a flash and lost keyboard focus when handing off from the Hub to the screenshot or recording-area overlay. The tray reserves captures from request through completion, paints the first frame before showing the overlay once, grants foreground activation so Esc works immediately, and ignores repeat capture requests while active.
 
 ## 0.2.4 - 2026-12-30
 

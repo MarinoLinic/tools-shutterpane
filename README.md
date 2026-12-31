@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-Setup-0.2.4-x64.exe"><strong>Download Installer (.exe)</strong></a>
-  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-0.2.4-windows-x64.zip">Portable ZIP</a>
+  <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.5/Shutterpane-Setup-0.2.5-x64.exe"><strong>Download Installer (.exe)</strong></a>
+  · <a href="https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.5/Shutterpane-0.2.5-windows-x64.zip">Portable ZIP</a>
   · <a href="https://marinolinic.github.io/tools-shutterpane/">Website</a>
   · <a href="docs/GUIDE.md">User Guide</a>
   · <a href="AI_USAGE.md">CLI Docs</a>
@@ -26,7 +26,9 @@
 
 ![Shutterpane showcase: region capture, live recording markup, and desktop hub](site/assets/shutterpane-showcase.png)
 
-**[New in 0.2.4](CHANGELOG.md):** Nearly 10x smaller self-contained install with no lost features: installer `68.80 MB -> 9.62 MB`, portable ZIP `93.31 MB -> 10.35 MB`, unpacked app `~229 MB -> 23.19 MB` (`Shutterpane.exe` `9.73 MB -> 5.40 MB` via direct `skrifa`/`tiny-skia` rendering, `opt-level = "z"`, and `lto = "fat"`; custom minimal UCRT64 FFmpeg 8.1 `197.42 MB -> 8.61 MB`; trimmed embeddable Python 3.12 `21.46 MB -> 8.83 MB`). Tracked repo size also dropped `8.87 MB -> 2.41 MB` by removing duplicate PNGs and losslessly recompressing screenshots.
+**[New in 0.2.5](CHANGELOG.md):** Fixed a flash and lost keyboard focus when handing off from the Hub to the screenshot or recording-area overlay. The tray reserves captures from request through completion, paints the first frame before showing the overlay once, grants foreground activation so `Esc` works immediately, and ignores repeat capture requests while active.
+
+**[0.2.4](CHANGELOG.md):** Nearly 10x smaller self-contained install with no lost features: installer `68.80 MB -> 9.62 MB`, portable ZIP `93.31 MB -> 10.35 MB`, unpacked app `~229 MB -> 23.19 MB` (`Shutterpane.exe` `9.73 MB -> 5.40 MB` via direct `skrifa`/`tiny-skia` rendering, `opt-level = "z"`, and `lto = "fat"`; custom minimal UCRT64 FFmpeg 8.1 `197.42 MB -> 8.61 MB`; trimmed embeddable Python 3.12 `21.46 MB -> 8.83 MB`). Tracked repo size also dropped `8.87 MB -> 2.41 MB` by removing duplicate PNGs and losslessly recompressing screenshots.
 
 **[0.2.3](CHANGELOG.md):** Faster across the board: native Rust WASAPI audio enumeration and capture (replacing PowerShell/csc startup), warm tray reuse when capturing from the hub, reusable GDI capture buffers with 64-bit BGRA/RGBA swizzle, zero-clone fast lossless PNG saving, incremental live-drawing pixmap reuse, adaptive recording startup (2.5x faster), and single-pass video-only finalize with zero-copy atomic publish.
 
@@ -55,13 +57,13 @@ Saved screenshots and recordings also share `screen annotate` for crops, timed m
 
 Shutterpane runs on 64-bit Windows 10 (version 2004+) and Windows 11. Both release downloads are self-contained and require no separate Python or FFmpeg install.
 
-- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-Setup-0.2.4-x64.exe)** (9.62 MB) installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
-- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/Shutterpane-0.2.4-windows-x64.zip)** (10.35 MB) runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
+- **[Per-user Installer (.exe)](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.5/Shutterpane-Setup-0.2.5-x64.exe)** (9.62 MB) installs into `%LOCALAPPDATA%\Programs\Shutterpane`, starts in the background tray at Windows sign-in, and claims `Print Screen` from Snipping Tool by default (both toggleable in setup or in the hub). Optional desktop shortcut and `screen` CLI PATH entry.
+- **[Portable ZIP](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.5/Shutterpane-0.2.5-windows-x64.zip)** (10.35 MB) runs straight from any folder. Opening `Shutterpane.exe` keeps the tray listener active in the background; toggle **Start with Windows** in the hub or tray menu anytime.
 
-The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.4/SHA256SUMS.txt):
+The GitHub release binaries are unsigned, so Windows SmartScreen may show an unknown publisher prompt. Verify your download against the published [SHA256SUMS.txt](https://github.com/MarinoLinic/tools-shutterpane/releases/download/v0.2.5/SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash .\Shutterpane-Setup-0.2.4-x64.exe -Algorithm SHA256
+Get-FileHash .\Shutterpane-Setup-0.2.5-x64.exe -Algorithm SHA256
 ```
 
 If another app holds **Print Screen**, Shutterpane shows a tray warning and a **Fix Print Screen** button in the hub (or right-click the tray icon).

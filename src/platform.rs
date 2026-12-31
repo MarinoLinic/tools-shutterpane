@@ -68,8 +68,9 @@ mod imp {
             },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
-                EnumWindows, FindWindowExW, FindWindowW, GetSystemMetrics, GetWindowTextLengthW,
-                GetWindowTextW, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible,
+                AllowSetForegroundWindow, EnumWindows, FindWindowExW, FindWindowW,
+                GetForegroundWindow, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW,
+                GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible,
                 SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
                 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE,
                 SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
@@ -408,9 +409,11 @@ mod imp {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
             );
-            SetForegroundWindow(hwnd);
+            if GetForegroundWindow() != hwnd {
+                SetForegroundWindow(hwnd);
+            }
         }
     }
 
@@ -736,6 +739,18 @@ mod imp {
         }
     }
 
+    pub fn allow_tray_capture_focus() {
+        let cls = wide("ShutterpaneTrayWindowClass");
+        let title = wide("Shutterpane Tray");
+        unsafe {
+            let hwnd = FindWindowW(cls.as_ptr(), title.as_ptr());
+            let mut pid = 0;
+            if !hwnd.is_null() && GetWindowThreadProcessId(hwnd, &mut pid) != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+        }
+    }
+
     pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
         let cls = wide("ShutterpaneTrayWindowClass");
@@ -856,13 +871,15 @@ mod imp {
         false
     }
 
+    pub fn allow_tray_capture_focus() {}
+
     pub fn tray_hotkey_status() -> super::TrayHotkeyStatus {
         super::TrayHotkeyStatus::TrayStopped
     }
 }
 
 pub use imp::{
-    RecordingShade, capture_virtual_desktop, claim_print_screen_from_snipping_tool,
+    RecordingShade, allow_tray_capture_focus, capture_virtual_desktop, claim_print_screen_from_snipping_tool,
     enable_dpi_awareness, exclude_window_from_capture_by_title, flush_desktop_composition,
     hide_owned_window, is_run_at_startup_enabled, is_snipping_tool_claiming_print_screen,
     notify_tray_reclaim_hotkey, open_path, position_capture_overlay, primary_screen_rect,

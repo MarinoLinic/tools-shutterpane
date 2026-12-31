@@ -2089,6 +2089,8 @@ impl ShutterpaneApp {
         self.bg_rx = Some(rx);
         self.bg_busy = true;
         self.capture_in_flight = true;
+        // Windows grants foreground permission while this Hub still has focus.
+        platform::allow_tray_capture_focus();
         self.hide_hub(ctx);
 
         let repaint_ctx = ctx.clone();
