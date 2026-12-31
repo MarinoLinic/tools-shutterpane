@@ -247,45 +247,6 @@ impl Drop for RecordingSession {
     }
 }
 
-pub fn list_audio_devices(repo_root: &Path) -> Result<AudioDeviceList> {
-    let script = repo_root.join("screen_tools.py");
-    let mut cmd = python_command(&script);
-    cmd.arg("audio-devices")
-        .arg("--print-json")
-        .current_dir(repo_root);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let out = cmd.output().context("Run screen_tools.py audio-devices")?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    #[derive(Deserialize)]
-    struct CliOutput {
-        exit_code: i32,
-        results: Vec<CliResult>,
-    }
-    #[derive(Deserialize)]
-    struct CliResult {
-        #[serde(default)]
-        microphones: Vec<AudioDevice>,
-        #[serde(default)]
-        outputs: Vec<AudioDevice>,
-        error: Option<String>,
-    }
-    if let Ok(parsed) = serde_json::from_str::<CliOutput>(&stdout) {
-        if parsed.exit_code == 0 {
-            if let Some(first) = parsed.results.into_iter().next() {
-                return Ok(AudioDeviceList {
-                    microphones: first.microphones,
-                    outputs: first.outputs,
-                });
-            }
-        } else if let Some(err) = parsed.results.first().and_then(|r| r.error.as_deref()) {
-            anyhow::bail!("{err}");
-        }
-    }
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    anyhow::bail!("Could not list audio devices: {}", stderr.trim());
-}
-
 pub fn run_recover(repo_root: &Path, session_dir: &Path, output_mp4: &Path) -> Result<PathBuf> {
     let script = repo_root.join("screen_tools.py");
     let mut cmd = python_command(&script);

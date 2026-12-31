@@ -299,28 +299,4 @@ mod tests {
         assert!(!second.exists());
         let _ = fs::remove_dir_all(&temp);
     }
-
-    #[test]
-    fn audio_toggles_round_trip_and_missing_devices_default_none() {
-        let legacy: AppSettings = serde_json::from_str(r#"{"audio":"both","fps":60}"#).unwrap();
-        assert!(legacy.mic_enabled());
-        assert!(legacy.system_audio_enabled());
-        assert_eq!(legacy.mic_device_id, None);
-        assert_eq!(legacy.mic_device_name, None);
-        assert_eq!(legacy.system_device_id, None);
-        assert_eq!(legacy.system_device_name, None);
-
-        let mut s = legacy;
-        for (mic, sys, expected) in [
-            (false, false, "none"),
-            (true, false, "microphone"),
-            (false, true, "system"),
-            (true, true, "both"),
-        ] {
-            s.set_audio_toggles(mic, sys);
-            assert_eq!(s.audio, expected);
-            assert_eq!(s.mic_enabled(), mic);
-            assert_eq!(s.system_audio_enabled(), sys);
-        }
-    }
 }

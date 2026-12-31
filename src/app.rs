@@ -480,15 +480,6 @@ impl eframe::App for CaptureOverlayApp {
     }
 }
 
-fn write_capture_result(path: &Path, payload: &CaptureOutcomeFile) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = serde_json::to_string(payload)?;
-    std::fs::write(path, body)?;
-    Ok(())
-}
-
 fn apply_preselect_primary(ov: &mut OverlayState) {
     let (px, py, pw, ph) = platform::primary_screen_rect();
     ov.selection = Some(
@@ -655,13 +646,13 @@ fn run_capture_overlay(
     match resolve_capture_outcome(outcome, &settings, result_file.is_some()) {
         Ok(payload) => {
             if let Some(rf) = &result_file {
-                write_capture_result(rf, &payload)?;
+                write_capture_result_atomic(rf, &payload)?;
             }
             Ok(())
         }
         Err((prefix, err)) => {
             if let Some(rf) = &result_file {
-                write_capture_result(
+                write_capture_result_atomic(
                     rf,
                     &CaptureOutcomeFile::Error {
                         message: format!("{prefix}: {err}"),
@@ -2016,19 +2007,12 @@ impl ShutterpaneApp {
         if self.audio_devices_rx.is_some() || self.review_mode.is_some() {
             return;
         }
-        let Some(repo_root) = self.repo_root.clone() else {
-            return;
-        };
         let (tx, rx) = mpsc::channel();
         self.audio_devices_rx = Some(rx);
         self.audio_devices_error = None;
         let repaint = ctx.clone();
         thread::spawn(move || {
-            #[cfg(windows)]
             let res = crate::audio::list_audio_devices().map_err(|e| e.to_string());
-            #[cfg(not(windows))]
-            let res = crate::recorder_bridge::list_audio_devices(&repo_root).map_err(|e| e.to_string());
-            let _ = repo_root;
             let _ = tx.send(res);
             repaint.request_repaint();
         });

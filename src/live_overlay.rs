@@ -511,14 +511,6 @@ impl LiveAnnotationState {
         }
     }
 
-    pub fn render_items(&self) -> Vec<Annotation> {
-        let mut out = self.committed_render_items();
-        if let Some(draft) = self.active_draft_item() {
-            out.push(draft);
-        }
-        out
-    }
-
     pub fn notify_style_changed(&mut self) {
         self.mark_all_dirty();
     }
@@ -2035,6 +2027,10 @@ mod tests {
         let mut st = LiveAnnotationState::new(region, &AppSettings::default());
         assert!(!st.draw_active);
 
+        // Blur is excluded from live overlays and falls back to Arrow.
+        st.set_tool(Tool::Blur);
+        assert_eq!(st.tool, Tool::Arrow);
+
         // Activate Arrow tool and draw a shifted 45-degree arrow.
         st.set_tool(Tool::Arrow);
         assert!(st.draw_active);
@@ -2072,7 +2068,8 @@ mod tests {
         }
         assert!(st.on_key_down(LiveKey::Enter, false, false));
         assert!(st.paste_text("World"));
-        assert_eq!(st.render_items().len(), 2);
+        assert_eq!(st.committed_render_items().len(), 2);
+        assert!(st.text_draft.is_some());
 
         // First Escape commits text draft, staying in Draw mode.
         st.on_key_down(LiveKey::Escape, false, false);
@@ -2094,18 +2091,5 @@ mod tests {
         // Marks remain visible after exiting Draw mode.
         assert!(st.marks_visible);
         assert_eq!(st.doc.items.len(), 2);
-    }
-
-    #[test]
-    fn live_blur_tool_falls_back_to_arrow() {
-        let region = SelectionRect {
-            x: 0,
-            y: 0,
-            width: 640,
-            height: 480,
-        };
-        let mut st = LiveAnnotationState::new(region, &AppSettings::default());
-        st.set_tool(Tool::Blur);
-        assert_eq!(st.tool, Tool::Arrow);
     }
 }

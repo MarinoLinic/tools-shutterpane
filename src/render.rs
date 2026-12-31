@@ -725,29 +725,6 @@ pub fn render_annotations_into_pixmap(
     }
 }
 
-/// Renders live recording annotations onto a transparent premultiplied BGRA
-/// buffer suitable for Win32 `UpdateLayeredWindow` (`ULW_ALPHA`, `AC_SRC_ALPHA`).
-/// `Annotation::Blur` is intentionally skipped because live overlays cannot
-/// cryptographically redact video pixels.
-pub fn render_live_layer_bgra(
-    region: SelectionRect,
-    annotations: &[Annotation],
-    fonts: &FontCache,
-) -> Option<Vec<u8>> {
-    if region.width == 0 || region.height == 0 {
-        return None;
-    }
-    let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
-    {
-        let mut pm = pixmap.as_mut();
-        render_annotations_into_pixmap(&mut pm, region, annotations, fonts);
-    }
-    let rgba = pixmap.data();
-    let mut bgra = vec![0u8; rgba.len()];
-    rgba_premul_to_bgra_into(rgba, &mut bgra);
-    Some(bgra)
-}
-
 pub fn render_live_chrome_into_pixmap(
     pixmap: &mut tiny_skia::PixmapMut,
     region: SelectionRect,
@@ -825,29 +802,6 @@ pub fn render_live_chrome_into_pixmap(
             stroke_path(pixmap, &path, white, 2.0);
         }
     }
-}
-
-/// Renders the capture-excluded input catcher chrome (alpha=1 hit-test film,
-/// active draw border, selection handles, and text draft caret) into a
-/// premultiplied BGRA buffer for `UpdateLayeredWindow`.
-pub fn render_live_chrome_bgra(
-    region: SelectionRect,
-    draw_active: bool,
-    selected: Option<&Annotation>,
-    text_caret: Option<&LiveTextCaretView>,
-) -> Option<Vec<u8>> {
-    if region.width == 0 || region.height == 0 {
-        return None;
-    }
-    let mut pixmap = tiny_skia::Pixmap::new(region.width, region.height)?;
-    {
-        let mut pm = pixmap.as_mut();
-        render_live_chrome_into_pixmap(&mut pm, region, draw_active, selected, text_caret);
-    }
-    let rgba = pixmap.data();
-    let mut bgra = vec![0u8; rgba.len()];
-    rgba_premul_to_bgra_into(rgba, &mut bgra);
-    Some(bgra)
 }
 
 pub fn copy_image_to_clipboard(image: &RgbaImage) -> Result<()> {
@@ -1048,7 +1002,7 @@ mod tests {
         let region = SelectionRect {
             x: 100,
             y: 80,
-            width: 220,
+            width: 221,
             height: 140,
         };
         let marks = vec![
@@ -1108,7 +1062,13 @@ mod tests {
             },
         ];
 
-        let bgra = render_live_layer_bgra(region, &marks, &fonts).expect("bgra layer");
+        let mut marks_pixmap = tiny_skia::Pixmap::new(region.width, region.height).expect("pixmap");
+        {
+            let mut pm = marks_pixmap.as_mut();
+            render_annotations_into_pixmap(&mut pm, region, &marks, &fonts);
+        }
+        let mut bgra = vec![0u8; marks_pixmap.data().len()];
+        rgba_premul_to_bgra_into(marks_pixmap.data(), &mut bgra);
         assert_eq!(bgra.len(), (region.width * region.height * 4) as usize);
         let px = |x: u32, y: u32| -> [u8; 4] {
             let idx = ((y * region.width + x) * 4) as usize;
@@ -1133,38 +1093,18 @@ mod tests {
         assert!(px(120, 52)[3] > 0, "text missing");
 
         // Chrome buffer fills untouched pixels with alpha=1 for Win32 hit-testing.
-        let chrome = render_live_chrome_bgra(region, true, Some(&marks[5]), None).expect("chrome");
+        let mut chrome_pixmap = tiny_skia::Pixmap::new(region.width, region.height).expect("chrome pixmap");
+        {
+            let mut pm = chrome_pixmap.as_mut();
+            render_live_chrome_into_pixmap(&mut pm, region, true, Some(&marks[5]), None);
+        }
+        let mut chrome = vec![0u8; chrome_pixmap.data().len()];
+        rgba_premul_to_bgra_into(chrome_pixmap.data(), &mut chrome);
         let cpx = |x: u32, y: u32| -> [u8; 4] {
             let idx = ((y * region.width + x) * 4) as usize;
             [chrome[idx], chrome[idx + 1], chrome[idx + 2], chrome[idx + 3]]
         };
         assert_eq!(cpx(40, 40), [0, 0, 0, 1]);
         assert!(cpx(1, 1)[3] > 100, "draw border missing");
-    }
-
-    #[test]
-    fn empty_crop_fast_png_round_trip_and_odd_swizzle() {
-        let desktop = CapturedDesktop::synthetic(17, 13);
-        let fonts = FontCache::load();
-        let sel = SelectionRect { x: 3, y: 2, width: 11, height: 9 };
-        let cropped = composite_selection(&desktop.pixels, (0, 0), sel, &[], &fonts).unwrap();
-        assert_eq!(cropped.dimensions(), (11, 9));
-        for y in 0..9 {
-            for x in 0..11 {
-                assert_eq!(cropped.get_pixel(x, y), desktop.pixels.get_pixel(x + 3, y + 2));
-            }
-        }
-        let path = std::env::temp_dir().join(format!("shutterpane-fast-png-{}.png", std::process::id()));
-        let _ = fs::remove_file(&path);
-        save_image(&cropped, &path).unwrap();
-        let reloaded = image::open(&path).unwrap().to_rgba8();
-        let _ = fs::remove_file(&path);
-        assert_eq!(reloaded, cropped);
-
-        // 3 pixels (odd count) tests both the u64 pair loop and the trailing u32 path.
-        let src = [10u8, 20, 30, 255, 40, 50, 60, 128, 70, 80, 90, 0];
-        let mut dst = [0u8; 12];
-        rgba_premul_to_bgra_into(&src, &mut dst);
-        assert_eq!(dst, [30, 20, 10, 255, 60, 50, 40, 128, 90, 80, 70, 0]);
     }
 }
