@@ -13,7 +13,3 @@ dist/
 !site/assets/screenshots/*.png
 *.webm
 Shutterpane.lnk
-TOOL_CATALOG.md
-scripts/check_tool_catalog.py
-docs/codex-handoff-rule.md
-skills/project-handoff/
