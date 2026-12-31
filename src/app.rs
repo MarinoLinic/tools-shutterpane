@@ -101,7 +101,7 @@ pub enum LaunchMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
-enum CaptureOutcomeFile {
+pub(crate) enum CaptureOutcomeFile {
     Cancelled,
     Copied {
         width: u32,
@@ -426,26 +426,36 @@ struct CaptureOverlayApp {
     fonts: FontCache,
     settings: AppSettings,
     outcome_slot: Arc<Mutex<Option<OverlayOutcome>>>,
-    pin_attempts: u8,
+    presented: bool,
+    painted: bool,
     finished: bool,
 }
 
 impl eframe::App for CaptureOverlayApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.finished || self.presented {
+            return;
+        }
+        if self.painted {
+            platform::show_capture_overlay("Shutterpane Area");
+            self.presented = true;
+        } else {
+            let (vx, vy, vw, vh) = self.overlay.desktop.bounds();
+            platform::position_capture_overlay("Shutterpane Area", vx, vy, vw, vh);
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.finished {
             return;
         }
         let ctx = ui.ctx().clone();
-        if self.pin_attempts < 4 {
-            let (vx, vy, vw, vh) = self.overlay.desktop.bounds();
-            let _ = platform::pin_fullscreen_overlay_window("Shutterpane Area", vx, vy, vw, vh);
-            self.pin_attempts = self.pin_attempts.saturating_add(1);
-            ctx.request_repaint();
-        }
         if ctx.input(|i| i.viewport().close_requested()) {
             self.finished = true;
             *self.outcome_slot.lock().expect("outcome lock") = Some(OverlayOutcome::Cancel);
-            platform::hide_window_by_title("Shutterpane Area");
+            platform::hide_owned_window("Shutterpane Area");
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
@@ -455,12 +465,16 @@ impl eframe::App for CaptureOverlayApp {
             .show(ui, |ui| {
                 outcome = self.overlay.show_ui(ui, &self.fonts);
             });
+        if !self.painted {
+            self.painted = true;
+            ctx.request_repaint();
+        }
         if !matches!(outcome, OverlayOutcome::None) {
             self.overlay.persist_preferences(&mut self.settings);
             let _ = self.settings.save();
             *self.outcome_slot.lock().expect("outcome lock") = Some(outcome);
             self.finished = true;
-            platform::hide_window_by_title("Shutterpane Area");
+            platform::hide_owned_window("Shutterpane Area");
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -618,7 +632,8 @@ fn run_capture_overlay(
                 fonts: fonts_for_app,
                 settings: settings_for_app,
                 outcome_slot: slot_for_app,
-                pin_attempts: 0,
+                presented: false,
+                painted: false,
                 finished: false,
             }))
         }),
@@ -774,51 +789,73 @@ fn show_capture_error(error: anyhow::Error) {
 
 struct TrayOverlayApp {
     rx: mpsc::Receiver<TrayCommand>,
-    overlay_visible: Arc<AtomicBool>,
+    capture_active: Arc<AtomicBool>,
     overlay: Option<OverlayState>,
     pending_result_file: Option<PathBuf>,
     cached_tex: Option<TextureHandle>,
     fonts: FontCache,
     settings: AppSettings,
-    painted_frames: u8,
-    pin_attempts: u8,
+    prewarmed: bool,
+    presentation: OverlayPresentation,
     should_exit: bool,
 }
 
+#[derive(PartialEq, Eq)]
+enum OverlayPresentation {
+    Hidden,
+    AwaitingPaint,
+    Ready,
+    Visible,
+}
+
 impl TrayOverlayApp {
-    fn close_active_overlay(&mut self, ctx: &egui::Context) -> Option<OverlayState> {
-        let mut ov = self.overlay.take();
-        if let Some(state) = ov.as_mut() {
+    fn close_active_overlay(&mut self, ctx: &egui::Context) {
+        platform::hide_owned_window("Shutterpane Capture");
+        if let Some(mut state) = self.overlay.take() {
             state.persist_preferences(&mut self.settings);
             let _ = self.settings.save();
             if let Some(tex) = state.take_texture() {
                 self.cached_tex = Some(tex);
             }
         }
-        self.painted_frames = 0;
-        self.pin_attempts = 0;
-        self.overlay_visible.store(false, Ordering::Release);
+        self.presentation = OverlayPresentation::Hidden;
         if let Some(focused) = ctx.memory(|m| m.focused()) {
             ctx.memory_mut(|m| m.surrender_focus(focused));
         }
-        platform::hide_window_by_title("Shutterpane Capture");
-        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-        ov
     }
 }
 
 impl eframe::App for TrayOverlayApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.prewarmed {
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+            return;
+        }
+        if self.presentation == OverlayPresentation::Ready {
+            self.presentation = OverlayPresentation::Visible;
+            platform::show_capture_overlay("Shutterpane Capture");
+        }
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
                 TrayCommand::Exit => {
                     self.should_exit = true;
                     self.overlay = None;
-                    self.overlay_visible.store(false, Ordering::Release);
+                    self.capture_active.store(false, Ordering::Release);
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     return;
                 }
                 TrayCommand::Open(req) => {
+                    let (vx, vy, vw, vh) = req.desktop.bounds();
+                    if !platform::position_capture_overlay("Shutterpane Capture", vx, vy, vw, vh) {
+                        if let Some(rf) = req.result_file {
+                            let _ = write_capture_result_atomic(&rf, &CaptureOutcomeFile::Error {
+                                message: "Could not position the capture overlay.".into(),
+                            });
+                        }
+                        self.capture_active.store(false, Ordering::Release);
+                        continue;
+                    }
                     self.settings = AppSettings::load();
                     let mode = if req.record_area {
                         OverlayMode::SelectRecordArea
@@ -829,19 +866,13 @@ impl eframe::App for TrayOverlayApp {
                     if req.preselect_primary {
                         apply_preselect_primary(&mut ov);
                     }
-                    if let Some(mut old) = self.overlay.take()
-                        && let Some(tex) = old.take_texture()
-                    {
-                        self.cached_tex = Some(tex);
-                    }
                     if let Some(tex) = self.cached_tex.take() {
                         ov.set_shared_texture(tex);
                     }
                     self.overlay = Some(ov);
                     self.pending_result_file = req.result_file;
-                    self.painted_frames = 0;
-                    self.pin_attempts = 0;
-                    self.overlay_visible.store(true, Ordering::Release);
+                    self.presentation = OverlayPresentation::AwaitingPaint;
+                    ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
                     ctx.request_repaint();
                 }
             }
@@ -856,29 +887,25 @@ impl eframe::App for TrayOverlayApp {
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            let _ = self.close_active_overlay(&ctx);
+            self.close_active_overlay(&ctx);
             if let Some(rf) = self.pending_result_file.take() {
                 let _ = write_capture_result_atomic(&rf, &CaptureOutcomeFile::Cancelled);
             }
+            self.capture_active.store(false, Ordering::Release);
             return;
         }
         let Some(ov) = self.overlay.as_mut() else {
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
                 .show(ui, |_| {});
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
-            return;
-        };
-
-        if self.painted_frames >= 1 && self.pin_attempts < 4 {
-            let (vx, vy, vw, vh) = ov.desktop.bounds();
-            if platform::pin_fullscreen_overlay_window("Shutterpane Capture", vx, vy, vw, vh) {
-                self.pin_attempts = 4;
-            } else {
-                self.pin_attempts += 1;
+            if !self.prewarmed {
+                self.prewarmed = true;
+                // eframe shows its first rendered frame. Keep that warm-up offscreen.
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
                 ctx.request_repaint();
             }
-        }
+            return;
+        };
 
         let mut outcome = OverlayOutcome::None;
         egui::CentralPanel::default()
@@ -887,13 +914,14 @@ impl eframe::App for TrayOverlayApp {
                 outcome = ov.show_ui(ui, &self.fonts);
             });
 
-        if self.painted_frames == 0 {
-            self.painted_frames = 1;
+        if self.presentation == OverlayPresentation::AwaitingPaint {
+            // Present on the next pass, after eframe has swapped this frame.
+            self.presentation = OverlayPresentation::Ready;
             ctx.request_repaint();
         }
 
         if !matches!(outcome, OverlayOutcome::None) {
-            let _ = self.close_active_overlay(&ctx);
+            self.close_active_overlay(&ctx);
             if let Some(rf) = self.pending_result_file.take() {
                 let payload = match resolve_capture_outcome(outcome, &self.settings, true) {
                     Ok(p) => p,
@@ -905,13 +933,14 @@ impl eframe::App for TrayOverlayApp {
             } else if let Err(error) = dispatch_tray_outcome(outcome, self.settings.clone()) {
                 show_capture_error(error);
             }
+            self.capture_active.store(false, Ordering::Release);
         }
     }
 }
 
 pub fn run_tray_overlay_host(
     rx: mpsc::Receiver<TrayCommand>,
-    overlay_visible: Arc<AtomicBool>,
+    capture_active: Arc<AtomicBool>,
     ctx_slot: Arc<Mutex<Option<egui::Context>>>,
 ) -> Result<()> {
     let settings = AppSettings::load();
@@ -924,6 +953,7 @@ pub fn run_tray_overlay_host(
             .with_decorations(false)
             .with_taskbar(false)
             .with_resizable(false)
+            .with_active(false)
             .with_position([-32000.0, -32000.0])
             .with_inner_size([vw.max(1) as f32 / scale, vh.max(1) as f32 / scale])
             .with_title("Shutterpane Capture")
@@ -945,14 +975,14 @@ pub fn run_tray_overlay_host(
             );
             Ok(Box::new(TrayOverlayApp {
                 rx,
-                overlay_visible,
+                capture_active,
                 overlay: None,
                 pending_result_file: None,
                 cached_tex: Some(prewarm_tex),
                 fonts,
                 settings,
-                painted_frames: 0,
-                pin_attempts: 0,
+                prewarmed: false,
+                presentation: OverlayPresentation::Hidden,
                 should_exit: false,
             }))
         }),
@@ -1730,7 +1760,7 @@ fn configure_theme(ctx: &egui::Context, fonts: &FontCache) {
     ctx.set_global_style(style);
 }
 
-fn write_capture_result_atomic(path: &Path, payload: &CaptureOutcomeFile) -> Result<()> {
+pub(crate) fn write_capture_result_atomic(path: &Path, payload: &CaptureOutcomeFile) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -1744,63 +1774,71 @@ fn write_capture_result_atomic(path: &Path, payload: &CaptureOutcomeFile) -> Res
     Ok(())
 }
 
-fn try_warm_tray_capture(seq: u64, preselect_primary: bool, record_area: bool) -> Option<BackgroundResult> {
+#[derive(Serialize, Deserialize)]
+pub(crate) struct HubCaptureRequest {
+    pub preselect_primary: bool,
+    pub record_area: bool,
+}
+
+impl HubCaptureRequest {
+    pub fn path(pid: u32, seq: u32) -> PathBuf {
+        std::env::temp_dir().join(format!("shutterpane-hub-{pid}-{seq}.request"))
+    }
+
+    pub fn result_path(path: &Path) -> PathBuf {
+        path.with_extension("result")
+    }
+}
+
+fn try_warm_tray_capture(seq: u32, preselect_primary: bool, record_area: bool) -> Option<BackgroundResult> {
     if !cfg!(windows) {
         return None;
     }
-    let temp_dir = std::env::temp_dir();
-    let result_path = temp_dir.join(format!(
-        "shutterpane-hub-capture-{}-{seq}.json",
-        std::process::id()
-    ));
-    let req_path = temp_dir.join("shutterpane-hub-capture-req.json");
+    let pid = std::process::id();
+    let req_path = HubCaptureRequest::path(pid, seq);
+    let result_path = HubCaptureRequest::result_path(&req_path);
     let _ = std::fs::remove_file(&result_path);
-    #[derive(Serialize)]
-    struct HubCaptureReq<'a> {
-        preselect_primary: bool,
-        record_area: bool,
-        result_file: &'a Path,
-    }
-    let body = serde_json::to_string(&HubCaptureReq {
+    let body = serde_json::to_string(&HubCaptureRequest {
         preselect_primary,
         record_area,
-        result_file: &result_path,
     })
     .ok()?;
     std::fs::write(&req_path, body).ok()?;
-    if !platform::request_tray_hub_capture() {
+    if !platform::request_tray_hub_capture(pid, seq) {
         let _ = std::fs::remove_file(&req_path);
         return None;
     }
-    // Wait for the warm tray overlay to write the capture outcome.
-    // Abort and fall back only if the tray exits before responding.
-    let mut waited_for_pickup = 0u32;
+    let pickup_deadline = Instant::now() + Duration::from_secs(1);
     loop {
         if result_path.is_file() {
             break;
         }
-        if !matches!(platform::tray_hotkey_status(), platform::TrayHotkeyStatus::Active | platform::TrayHotkeyStatus::HotkeyBlocked { .. }) {
-            let _ = std::fs::remove_file(&req_path);
-            let _ = std::fs::remove_file(&result_path);
+        // The tray must remove the request before opening. If this succeeds,
+        // the Hub owns the request and a late tray message cannot open it too.
+        let tray_stopped = !crate::tray::is_running();
+        if (tray_stopped || Instant::now() >= pickup_deadline)
+            && std::fs::remove_file(&req_path).is_ok()
+        {
             return None;
         }
-        if req_path.is_file() {
-            waited_for_pickup += 1;
-            if waited_for_pickup > 100 {
-                let _ = std::fs::remove_file(&req_path);
-                let _ = std::fs::remove_file(&result_path);
-                return None;
-            }
+        if tray_stopped && !result_path.is_file() {
+            return Some(BackgroundResult::CaptureCompleted {
+                outcome: CaptureOutcomeFile::Error {
+                    message: "Shutterpane exited from the tray during capture.".into(),
+                },
+                image: None,
+            });
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let raw = std::fs::read_to_string(&result_path).ok()?;
+    let raw = std::fs::read_to_string(&result_path);
     let _ = std::fs::remove_file(&result_path);
-    let outcome: CaptureOutcomeFile = serde_json::from_str(&raw).unwrap_or_else(|err| {
-        CaptureOutcomeFile::Error {
+    let outcome: CaptureOutcomeFile = raw
+        .map_err(|err| err.to_string())
+        .and_then(|raw| serde_json::from_str(&raw).map_err(|err| err.to_string()))
+        .unwrap_or_else(|err| CaptureOutcomeFile::Error {
             message: format!("Invalid capture outcome: {err}"),
-        }
-    });
+        });
     let image = match &outcome {
         CaptureOutcomeFile::Copied {
             preview_png: Some(p),
@@ -1816,7 +1854,7 @@ fn try_warm_tray_capture(seq: u64, preselect_primary: bool, record_area: bool) -
     Some(BackgroundResult::CaptureCompleted { outcome, image })
 }
 
-fn run_capture_child(seq: u64, preselect_primary: bool, record_area: bool) -> BackgroundResult {
+fn run_capture_child(seq: u32, preselect_primary: bool, record_area: bool) -> BackgroundResult {
     let temp_dir = std::env::temp_dir();
     let result_path = temp_dir.join(format!(
         "shutterpane-capture-{}-{seq}.json",
@@ -1901,7 +1939,7 @@ struct ShutterpaneApp {
     repo_root: Option<PathBuf>,
     root_hidden: bool,
     capture_in_flight: bool,
-    capture_seq: u64,
+    capture_seq: u32,
     pending_initial_region: Option<SelectionRect>,
     review_overlay: Option<OverlayState>,
     review_live: Option<LiveAnnotationState>,
@@ -2027,6 +2065,7 @@ impl ShutterpaneApp {
     fn hide_hub(&mut self, ctx: &egui::Context) {
         if !self.root_hidden {
             self.root_hidden = true;
+            platform::hide_owned_window("Shutterpane");
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         }
     }
@@ -2054,12 +2093,7 @@ impl ShutterpaneApp {
 
         let repaint_ctx = ctx.clone();
         thread::spawn(move || {
-            let hide_deadline = Instant::now() + Duration::from_millis(600);
-            while platform::is_window_visible_by_title("Shutterpane")
-                && Instant::now() < hide_deadline
-            {
-                thread::sleep(Duration::from_millis(2));
-            }
+            platform::flush_desktop_composition();
             if delay > 0 {
                 thread::sleep(Duration::from_secs(delay));
             }

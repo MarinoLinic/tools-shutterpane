@@ -70,6 +70,8 @@ If another app holds **Print Screen**, Shutterpane shows a tray warning and a **
 
 ### Screenshot overlay
 
+The Hub uses the resident tray for area capture, full-screen capture, and recording-area selection. If the tray cannot pick up the request, the Hub opens a standalone overlay.
+
 | Shortcut | Action |
 | --- | --- |
 | `Print Screen` / `Shift+Print Screen` | Area capture / primary monitor pre-selected (tray resident) |

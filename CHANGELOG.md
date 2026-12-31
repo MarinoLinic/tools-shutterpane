@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed a flash when handing off from the Hub to the screenshot or recording-area overlay. The tray prepares the overlay before showing it and ignores repeat capture requests while one is active.
+
 ## 0.2.4 - 2026-12-30
 
 Nearly 10x smaller self-contained distributables with zero removed features:

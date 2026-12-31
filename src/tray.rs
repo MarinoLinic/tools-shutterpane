@@ -1,7 +1,10 @@
 #[cfg(windows)]
 mod imp {
     use crate::{
-        app::{TrayCommand, TrayOpenRequest, run_tray_overlay_host},
+        app::{
+            CaptureOutcomeFile, HubCaptureRequest, TrayCommand, TrayOpenRequest,
+            run_tray_overlay_host, write_capture_result_atomic,
+        },
         platform,
     };
     use anyhow::{Result, bail};
@@ -73,7 +76,7 @@ mod imp {
 
     struct TrayBridge {
         tx: Mutex<mpsc::Sender<TrayCommand>>,
-        overlay_visible: Arc<AtomicBool>,
+        capture_active: Arc<AtomicBool>,
         ctx_slot: Arc<Mutex<Option<egui::Context>>>,
     }
 
@@ -125,7 +128,6 @@ mod imp {
         if let Ok(tx) = bridge.tx.lock() {
             let _ = tx.send(TrayCommand::Exit);
         }
-        let _ = platform::wake_hidden_overlay_window("Shutterpane Capture", -32000, -32000, 16, 16);
         request_repaint();
     }
 
@@ -141,53 +143,53 @@ mod imp {
         let Some(bridge) = TRAY_BRIDGE.get() else {
             return;
         };
-        if bridge.overlay_visible.load(Ordering::Acquire) {
-            if let Some(rf) = result_file {
-                let _ = std::fs::write(rf, br#"{"action":"cancelled"}"#);
+        if bridge.capture_active.swap(true, Ordering::AcqRel) {
+            if let Some(rf) = &result_file {
+                let _ = write_capture_result_atomic(rf, &CaptureOutcomeFile::Cancelled);
             }
-            let _ = platform::show_window_by_title("Shutterpane Capture");
             return;
         }
-        let Ok(desktop) = platform::capture_virtual_desktop() else {
-            if let Some(rf) = result_file {
-                let _ = std::fs::write(
-                    rf,
-                    br#"{"action":"error","message":"Capture virtual desktop failed."}"#,
-                );
-            }
-            return;
-        };
-        let (vx, vy, vw, vh) = desktop.bounds();
-        let off_x = vx.saturating_sub(vw as i32).saturating_sub(4096);
-        let sent = bridge.tx.lock().is_ok_and(|tx| {
+        let opened = (|| -> Result<()> {
+            let desktop = platform::capture_virtual_desktop()?;
+            let tx = bridge
+                .tx
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Capture overlay unavailable."))?;
             tx.send(TrayCommand::Open(TrayOpenRequest {
                 desktop,
                 preselect_primary,
                 record_area,
-                result_file,
+                result_file: result_file.clone(),
             }))
-            .is_ok()
-        });
-        if sent {
-            platform::wake_hidden_overlay_window("Shutterpane Capture", off_x, vy, vw, vh);
-            request_repaint();
+            .map_err(|_| anyhow::anyhow!("Capture overlay unavailable."))?;
+            Ok(())
+        })();
+        if let Err(error) = opened {
+            bridge.capture_active.store(false, Ordering::Release);
+            if let Some(rf) = &result_file {
+                let _ = write_capture_result_atomic(
+                    rf,
+                    &CaptureOutcomeFile::Error {
+                        message: error.to_string(),
+                    },
+                );
+            }
+            return;
         }
+        request_repaint();
     }
 
-    fn handle_hub_capture_request() {
-        let req_path = std::env::temp_dir().join("shutterpane-hub-capture-req.json");
-        let Ok(raw) = std::fs::read_to_string(&req_path) else {
+    fn handle_hub_capture_request(pid: u32, seq: u32) {
+        let req_path = HubCaptureRequest::path(pid, seq);
+        let Ok(raw) = std::fs::read(&req_path) else {
             return;
         };
-        let _ = std::fs::remove_file(&req_path);
-        #[derive(serde::Deserialize)]
-        struct HubCaptureReq {
-            preselect_primary: bool,
-            record_area: bool,
-            result_file: std::path::PathBuf,
-        }
-        if let Ok(req) = serde_json::from_str::<HubCaptureReq>(&raw) {
-            launch_capture_with_result(req.preselect_primary, req.record_area, Some(req.result_file));
+        let Ok(req) = serde_json::from_slice::<HubCaptureRequest>(&raw) else {
+            return;
+        };
+        if std::fs::remove_file(&req_path).is_ok() {
+            let result_path = HubCaptureRequest::result_path(&req_path);
+            launch_capture_with_result(req.preselect_primary, req.record_area, Some(result_path));
         }
     }
 
@@ -392,7 +394,7 @@ mod imp {
                     0
                 }
                 WM_APP_HUB_CAPTURE => {
-                    handle_hub_capture_request();
+                    handle_hub_capture_request(wparam as u32, lparam as u32);
                     0
                 }
                 WM_APP_TRAY => {
@@ -533,11 +535,11 @@ mod imp {
         }
 
         let (tx, rx) = mpsc::channel();
-        let overlay_visible = Arc::new(AtomicBool::new(false));
+        let capture_active = Arc::new(AtomicBool::new(false));
         let ctx_slot = Arc::new(Mutex::new(None));
         let _ = TRAY_BRIDGE.set(TrayBridge {
             tx: Mutex::new(tx),
-            overlay_visible: Arc::clone(&overlay_visible),
+            capture_active: Arc::clone(&capture_active),
             ctx_slot: Arc::clone(&ctx_slot),
         });
 
@@ -550,7 +552,7 @@ mod imp {
             .recv()
             .unwrap_or_else(|_| bail!("Shutterpane tray thread exited unexpectedly."))?;
 
-        let host_res = run_tray_overlay_host(rx, overlay_visible, ctx_slot);
+        let host_res = run_tray_overlay_host(rx, capture_active, ctx_slot);
         let hwnd_raw = TRAY_HWND.load(Ordering::Acquire);
         if hwnd_raw != 0 {
             unsafe {
@@ -566,11 +568,14 @@ mod imp {
 mod imp {
     use anyhow::{Result, bail};
 
+    pub fn is_running() -> bool {
+        false
+    }
+
     pub fn run_tray() -> Result<()> {
         bail!("System tray mode is currently supported on Windows.")
     }
 }
 
 pub use imp::run_tray;
-#[cfg(windows)]
 pub(crate) use imp::is_running;
